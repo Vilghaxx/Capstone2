@@ -1,5 +1,8 @@
 const nextConfig = {
   output: "standalone",
+  experimental: {
+    agentUpgrade: "security",
+  },
   typescript: {
     ignoreBuildErrors: true,
   },
