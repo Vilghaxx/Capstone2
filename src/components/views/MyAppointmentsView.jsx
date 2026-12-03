@@ -4,6 +4,8 @@ import { toast } from "sonner";
 import { CalendarCheck2, CalendarClock, CalendarPlus, CalendarX2, Clock, Loader2, Pencil, StickyNote, Trash2, XCircle, } from "lucide-react";
 import { useAppointments, useDeleteAppointment, useDeleteAppointments, useUpdateAppointment, } from "@/hooks";
 import { useNav } from "@/lib/nav";
+import { toastError } from "@/lib/api";
+import { formatAppointmentDateToYearMonthDay } from "@/lib/date-utils";
 import { APPOINTMENT_TYPE_META, APPOINTMENT_TIME_SLOTS } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -49,15 +51,9 @@ function isUpcoming(a) {
         return false;
     return a.status === "pending" || a.status === "scheduled";
 }
-/** Format a date as YYYY-MM-DD for input[type=date] */
+/** Format a stored appointment date (UTC midnight) as YYYY-MM-DD for input[type=date]. */
 function toDateInputValue(date) {
-    const d = new Date(date);
-    if (isNaN(d.getTime()))
-        return "";
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, "0");
-    const day = String(d.getDate()).padStart(2, "0");
-    return `${y}-${m}-${day}`;
+    return formatAppointmentDateToYearMonthDay(date);
 }
 /** Patients can cancel up to 2 hours before the appointment start (clinic time, UTC+8). */
 const CANCELLATION_CUTOFF_MS = 2 * 60 * 60 * 1000;
@@ -92,9 +88,9 @@ function AppointmentCard({ appointment }) {
     }, [upcoming]);
     const cancelDeadline = appointmentStart(appointment).getTime() - CANCELLATION_CUTOFF_MS;
     const cancellationClosed = now >= cancelDeadline;
-    const canEdit = appointment.status === "pending";
+    const canEdit = upcoming && appointment.status === "pending";
     const canCancel = upcoming && !cancellationClosed && (appointment.status === "pending" || appointment.status === "scheduled");
-    const canDelete = !upcoming && !canEdit;
+    const canDelete = !upcoming;
     // Edit dialog state
     const [editOpen, setEditOpen] = useState(false);
     const [editDate, setEditDate] = useState(toDateInputValue(appointment.date));
@@ -313,7 +309,15 @@ function AppointmentCard({ appointment }) {
                   </AlertDialogHeader>
                   <AlertDialogFooter>
                     <AlertDialogCancel>Keep It</AlertDialogCancel>
-                    <AlertDialogAction onClick={() => deleteAppt.mutate(appointment.id)} disabled={deleteAppt.isPending} className="bg-rose-600 text-white hover:bg-rose-700">
+                    <AlertDialogAction onClick={async () => {
+                        try {
+                            await deleteAppt.mutateAsync(appointment.id);
+                            toast.success("Appointment removed from history.");
+                        }
+                        catch (err) {
+                            toastError(err, "Failed to delete appointment.");
+                        }
+                    }} disabled={deleteAppt.isPending} className="bg-rose-600 text-white hover:bg-rose-700">
                       {deleteAppt.isPending && (<Loader2 className="h-4 w-4 animate-spin" aria-hidden="true"/>)}
                       Delete
                     </AlertDialogAction>
@@ -398,7 +402,15 @@ export default function MyAppointmentsView() {
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                       <AlertDialogCancel>Keep Them</AlertDialogCancel>
-                      <AlertDialogAction onClick={() => deleteAll.mutate()} disabled={deleteAll.isPending} className="bg-rose-600 text-white hover:bg-rose-700">
+                      <AlertDialogAction onClick={async () => {
+                        try {
+                            await deleteAll.mutateAsync();
+                            toast.success("Appointment history cleared.");
+                        }
+                        catch (err) {
+                            toastError(err, "Failed to clear appointment history.");
+                        }
+                    }} disabled={deleteAll.isPending} className="bg-rose-600 text-white hover:bg-rose-700">
                         {deleteAll.isPending && (<Loader2 className="h-4 w-4 animate-spin" aria-hidden="true"/>)}
                         Delete All
                       </AlertDialogAction>

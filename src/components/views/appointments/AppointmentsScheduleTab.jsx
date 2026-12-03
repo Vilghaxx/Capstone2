@@ -28,8 +28,8 @@ export function AppointmentsScheduleTab({ onNew, }) {
     const [selectedDate, setSelectedDate] = useState(new Date());
     const selectedDateYearMonthDay = formatDateToLocalYearMonthDay(selectedDate);
     const { data: scheduleData, isLoading, isError } = useSchedule(selectedDateYearMonthDay);
-    const appointmentsData = scheduleData?.appointments ?? [];
-    const blockedSlots = new Set(scheduleData?.blockedSlots ?? []);
+    const appointmentsData = useMemo(() => scheduleData?.appointments ?? [], [scheduleData]);
+    const blockedSlots = useMemo(() => new Set(scheduleData?.blockedSlots ?? []), [scheduleData]);
     // Map time → appointments; collect off-grid appointments separately.
     const { appointmentsByTimeSlot, offGridAppointments } = useMemo(() => {
         var _a;

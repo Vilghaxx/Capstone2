@@ -67,15 +67,18 @@ The app runs on `http://localhost:3000`; the Express API on `http://localhost:40
 
 ## Authentication
 
-All users sign in with Google OAuth (`POST /api/auth/google`); there is no username/password registration. Roles are assigned automatically by registration order (total user count at first sign-in):
+All users sign in with Google OAuth (`POST /api/auth/google`); there is no username/password registration.
+
+- **Production (recommended):** Set `DENTIST_EMAILS` and `ASSISTANT_EMAILS` (comma-separated) so staff roles are granted strictly by email allowlist and all other sign-ins become `patient`.
+- **Local dev fallback:** When neither allowlist is configured, roles are assigned by registration order:
 
 | Existing users | New user role |
 |----------------|---------------|
 | 0 | dentist |
-| 1 | cashier |
+| 1 | assistant |
 | 2+ | patient |
 
-Patients are provisioned automatically on first sign-in: a `patient` record is created, linked via `patientRef`, and 32 healthy tooth records are generated. Roles are managed directly in the `users` node of the database.
+Patients are provisioned automatically on first sign-in (or linked to a staff-created patient record with the same email): a `patient` record is linked via `patientRef`, and 32 healthy permanent tooth records (FDI 11–48) are generated. Roles can also be managed directly in the `users` node of the database.
 
 ## NPM Scripts
 
@@ -94,24 +97,24 @@ Patients are provisioned automatically on first sign-in: a `patient` record is c
 
 ## User Roles & Permissions
 
-| Feature | Dentist | Cashier | Patient |
-|---------|---------|---------|---------|
+| Feature | Dentist | Assistant | Patient |
+|---------|---------|-----------|---------|
 | Sign in (Google OAuth) | ✅ | ✅ | ✅ |
 | Manage patients (CRUD) | ✅ | ✅ | — |
-| View patient profile + dental chart | ✅ | ✅ | — |
+| View patient profile + dental chart | ✅ | ✅ | Own only (API) |
 | Edit tooth status (chart) | ✅ | — | — |
 | Record / edit treatments | ✅ | — | — |
 | Manage appointments (create, update status) | ✅ | ✅ | — |
-| Delete appointments (UI) | ✅ | — | — |
+| Delete appointments (UI) | ✅ | — | Past only |
 | Approve pending appointment requests | ✅ | ✅ | — |
-| Billing: view, record payments | ✅ | ✅ | — |
+| Billing: view, record payments | ✅ | ✅ | Own only (API) |
 | Book own appointment | — | — | ✅ |
 | Manage own appointments / profile | — | — | ✅ |
 
 Notes:
 
-- Patients never see the staff views (Patients, Appointments, Billing, Patient Profile); staff never see patient views (Book, My Appointments, My Profile). Enforced both in the UI (`src/app/page.jsx`, `AppShell.jsx`) and by the API (`requireRole`).
-- The API permits cashier/patient deletion of appointments, but the UI exposes delete only to dentists.
+- Patients never see the staff views (Patients, Appointments, Billing, Patient Profile); staff never see patient views (Book, My Appointments, My Profile). Enforced both in the UI (`src/app/page.jsx`, `AppShell.jsx`) and by the API (`requireRole` + `requirePatientAccess`).
+- The API permits assistant deletion of appointments, while the UI exposes delete only to dentists.
 
 ## Project Structure
 

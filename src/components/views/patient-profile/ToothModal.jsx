@@ -41,13 +41,8 @@ export function ToothModal({ patientId, toothNumber, open, onOpenChange, }) {
     const toothTreatmentsQuery = useToothTreatments(patientId, toothNumber);
     const updateTooth = useUpdateTooth();
     const createTreatment = useCreateTreatment();
-    const teeth = (_a = teethQuery.data) !== null && _a !== void 0 ? _a : [];
-    const tooth = useMemo(() => {
-        var _a;
-        return toothNumber == null
-            ? null
-            : (_a = teeth.find((t) => t.toothNumber === toothNumber)) !== null && _a !== void 0 ? _a : null;
-    }, [teeth, toothNumber]);
+    const teeth = useMemo(() => teethQuery.data ?? [], [teethQuery.data]);
+    const tooth = useMemo(() => (toothNumber == null ? null : teeth.find((t) => t.toothNumber === toothNumber) ?? null), [teeth, toothNumber]);
     const treatments = (_b = toothTreatmentsQuery.data) !== null && _b !== void 0 ? _b : [];
     // Status editor local state (synced to the loaded tooth). We use the
     // "previous value" pattern so the drafts reset whenever the underlying

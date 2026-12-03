@@ -152,7 +152,7 @@ function collection(name) {
     const eqFields = {}
     const opFields = {}
     const containsFilters = []
-    let inFilter = null
+    const inFilters = []
 
     if (where) {
       for (const [k, v] of Object.entries(where)) {
@@ -165,7 +165,7 @@ function collection(name) {
         if (v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date)) {
           const obj = v
           if ('contains' in obj) { containsFilters.push({ key: k, val: obj.contains }); continue }
-          if ('in' in obj && Array.isArray(obj.in)) { inFilter = { key: k, vals: obj.in }; continue }
+          if ('in' in obj && Array.isArray(obj.in)) { inFilters.push({ key: k, vals: obj.in }); continue }
           if ('gte' in obj || 'gt' in obj || 'lte' in obj || 'lt' in obj) {
             opFields[k] = obj
             continue
@@ -176,14 +176,15 @@ function collection(name) {
     }
 
     let docs
+    const idInFilter = inFilters.length === 1 && inFilters[0].key === 'id' ? inFilters[0] : null
 
-    if (inFilter && inFilter.key === 'id' && Object.keys(eqFields).length === 0 && Object.keys(opFields).length === 0 && containsFilters.length === 0) {
-      const results = []
-      for (const id of inFilter.vals) {
-        const snap = await refOnce(collRef().child(String(id)))
-        if (snap.exists()) results.push({ id: snap.key, ...snap.val() })
-      }
-      docs = results
+    if (idInFilter && Object.keys(eqFields).length === 0 && Object.keys(opFields).length === 0 && containsFilters.length === 0) {
+      const snaps = await Promise.all(
+        idInFilter.vals.map((id) => refOnce(collRef().child(String(id))))
+      )
+      docs = snaps
+        .filter((snap) => snap.exists())
+        .map((snap) => ({ id: snap.key, ...snap.val() }))
     } else if (Object.keys(eqFields).length > 0) {
       const eqEntries = Object.entries(eqFields)
       const [field, value] = eqEntries[0]
@@ -218,8 +219,8 @@ function collection(name) {
       }
     }
 
-    if (inFilter) {
-      docs = docs.filter(d => inFilter.vals.includes(d[inFilter.key]))
+    for (const f of inFilters) {
+      docs = docs.filter(d => f.vals.includes(d[f.key]))
     }
 
     for (const { key, val } of containsFilters) {
@@ -228,15 +229,15 @@ function collection(name) {
     }
 
     if (orderBy) {
-      const orders = Array.isArray(orderBy) ? orderBy : [orderBy]
-      for (const o of orders) {
-        const [field, dir] = Object.entries(o)[0]
-        if (dir === 'asc') {
-          docs.sort((a, b) => a[field] < b[field] ? -1 : a[field] > b[field] ? 1 : 0)
-        } else {
-          docs.sort((a, b) => a[field] > b[field] ? -1 : a[field] < b[field] ? 1 : 0)
+      const orders = (Array.isArray(orderBy) ? orderBy : [orderBy]).map((o) => Object.entries(o)[0])
+      docs.sort((a, b) => {
+        for (const [field, dir] of orders) {
+          if (a[field] === b[field]) continue
+          const cmp = a[field] < b[field] ? -1 : 1
+          return dir === 'asc' ? cmp : -cmp
         }
-      }
+        return 0
+      })
     }
 
     if (skip) docs = docs.slice(skip)
@@ -325,6 +326,8 @@ function collection(name) {
     }
     for (const [k, obj] of Object.entries(opFields)) {
       if ('gte' in obj) { const val = toPrimitive(obj.gte); docs = docs.filter(d => d[k] >= val) }
+      if ('gt' in obj) { const val = toPrimitive(obj.gt); docs = docs.filter(d => d[k] > val) }
+      if ('lte' in obj) { const val = toPrimitive(obj.lte); docs = docs.filter(d => d[k] <= val) }
       if ('lt' in obj) { const val = toPrimitive(obj.lt); docs = docs.filter(d => d[k] < val) }
     }
     for (const { key, val } of containsFilters) {
@@ -391,18 +394,14 @@ function collection(name) {
           const [k, v] = eqEntries[i]
           docs = docs.filter(d => d[k] === toPrimitive(v))
         }
-    } else if (orderBy && take) {
-      const orders = Array.isArray(orderBy) ? orderBy : [orderBy]
-      const [field] = Object.entries(orders[0])
-      const fetchSize = take + (skip || 0)
-      const snap = await refOnce(collRef().orderByChild(field).limitToLast(fetchSize))
-      docs = allDocData(snap)
-    } else {
-      const snap = await refOnce(collRef())
-      docs = allDocData(snap)
-    }
+      } else {
+        const snap = await refOnce(collRef())
+        docs = allDocData(snap)
+      }
       for (const [k, obj] of Object.entries(opFields)) {
         if ('gte' in obj) { const val = toPrimitive(obj.gte); docs = docs.filter(d => d[k] >= val) }
+        if ('gt' in obj) { const val = toPrimitive(obj.gt); docs = docs.filter(d => d[k] > val) }
+        if ('lte' in obj) { const val = toPrimitive(obj.lte); docs = docs.filter(d => d[k] <= val) }
         if ('lt' in obj) { const val = toPrimitive(obj.lt); docs = docs.filter(d => d[k] < val) }
       }
     } else {
@@ -545,4 +544,4 @@ const db = {
   },
 }
 
-module.exports = { db }
+module.exports = { db, rtdb }

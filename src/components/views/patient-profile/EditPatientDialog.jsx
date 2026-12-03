@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "sonner";
-import { useUpdatePatient } from "@/hooks";
+import { useUpdatePatient, useUpdatePatientNotes } from "@/hooks";
 import { patientFormSchema } from "@/lib/schemas/patient-schema";
 import { toastError } from "@/lib/api";
 import { CharCount } from "@/components/common/CharCount";
@@ -20,18 +20,20 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage, } from 
  */
 export function NotesDialog({ patient, open, onOpenChange, }) {
     var _a;
-    const updatePatient = useUpdatePatient();
+    const updateNotes = useUpdatePatientNotes();
     const [notes, setNotes] = useState((_a = patient.notes) !== null && _a !== void 0 ? _a : "");
-    useEffect(() => {
-        var _a;
-        if (open)
-            setNotes((_a = patient.notes) !== null && _a !== void 0 ? _a : "");
-    }, [open, patient.notes]);
+    const [wasOpen, setWasOpen] = useState(false);
+    if (open !== wasOpen) {
+        setWasOpen(open);
+        if (open) {
+            setNotes(patient.notes ?? "");
+        }
+    }
     async function handleSave() {
         try {
-            await updatePatient.mutateAsync({
+            await updateNotes.mutateAsync({
                 id: patient.id,
-                data: { notes },
+                notes,
             });
             toast.success("Notes updated");
             onOpenChange(false);
@@ -55,11 +57,11 @@ export function NotesDialog({ patient, open, onOpenChange, }) {
           <CharCount current={notes.length}/>
         </div>
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={updatePatient.isPending}>
+          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={updateNotes.isPending}>
             Cancel
           </Button>
-          <Button type="button" onClick={handleSave} disabled={updatePatient.isPending}>
-            {updatePatient.isPending ? "Saving…" : "Save Progress Notes"}
+          <Button type="button" onClick={handleSave} disabled={updateNotes.isPending}>
+            {updateNotes.isPending ? "Saving…" : "Save Progress Notes"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -84,7 +86,7 @@ export function PatientFormFields({ control, hideNotes, }) {
         <FormField control={control} name="phone" render={({ field }) => (<FormItem>
               <FormLabel>Phone</FormLabel>
               <FormControl>
-                <Input placeholder="+63 917 123 4567" {...field}/>
+                <Input placeholder="+639171234567" {...field}/>
               </FormControl>
               <FormMessage />
             </FormItem>)}/>

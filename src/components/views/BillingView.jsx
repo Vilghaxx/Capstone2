@@ -4,7 +4,7 @@ import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "sonner";
 import { Activity, AlertCircle, CheckCircle, Loader2, Receipt, Wallet, } from "lucide-react";
-import { useBilling, useBillingSummary, usePatients, useRecordPayment, } from "@/hooks";
+import { useBilling, useBillingSummary, usePatientDirectory, useRecordPayment, } from "@/hooks";
 import { paymentFormSchema, } from "@/lib/schemas/billing-schema";
 import { formatCurrency, formatDate, PAYMENT_METHODS, PAYMENT_METHOD_META, } from "@/lib/format";
 import { useAuth } from "@/lib/auth-store";
@@ -66,7 +66,7 @@ export default function BillingView() {
     }, [statusFilter, patientFilter]);
     const billingQuery = useBilling(filters);
     const summaryQuery = useBillingSummary();
-    const patientsQuery = usePatients("", 1, 200);
+    const patientsQuery = usePatientDirectory();
     const recordPayment = useRecordPayment();
     // Map<patientId, name> — used for the filter dropdown and as a fallback for
     // display when a billing record's joined patientName is missing.
@@ -76,17 +76,23 @@ export default function BillingView() {
         (_b = (_a = patientsQuery.data) === null || _a === void 0 ? void 0 : _a.data) === null || _b === void 0 ? void 0 : _b.forEach((p) => m.set(p.id, p.name));
         return m;
     }, [patientsQuery.data]);
-    const records = (_a = billingQuery.data) !== null && _a !== void 0 ? _a : [];
-    const selected = useMemo(() => { var _a; return (_a = records.find((r) => r.id === selectedId)) !== null && _a !== void 0 ? _a : null; }, [records, selectedId]);
+    const records = useMemo(() => billingQuery.data ?? [], [billingQuery.data]);
+    const selected = useMemo(() => records.find((r) => r.id === selectedId) ?? null, [records, selectedId]);
     const form = useForm({
         // Cast around the input/output divergence introduced by `z.coerce.number()`
         // in the shared schema (which we cannot modify). Runtime coercion is unchanged.
         resolver: zodResolver(paymentFormSchema),
         defaultValues: { paymentMethod: "cash", paidAmount: 0 },
     });
+    function remainingBalance(record) {
+        const paidSoFar = typeof record.paidAmount === "number"
+            ? record.paidAmount
+            : record.paid ? record.cost : 0;
+        return Math.max(0, Math.round((record.cost - paidSoFar) * 100) / 100);
+    }
     function openPaymentModal(record) {
         setSelectedId(record.id);
-        form.reset({ paymentMethod: "cash", paidAmount: record.cost });
+        form.reset({ paymentMethod: "cash", paidAmount: remainingBalance(record) });
         setPaymentOpen(true);
     }
     function closePaymentModal() {
@@ -254,11 +260,16 @@ export default function BillingView() {
                         {(_c = r.dentistName) !== null && _c !== void 0 ? _c : "—"}
                       </TableCell>
                       <TableCell className="text-right font-medium">
-                        {formatCurrency(r.cost)}
+                        <div>{formatCurrency(r.cost)}</div>
+                        {!r.paid && (r.paidAmount ?? 0) > 0 && (<div className="text-xs text-muted-foreground">
+                            Bal: {formatCurrency(remainingBalance(r))}
+                          </div>)}
                       </TableCell>
                       <TableCell>
                         {r.paid ? (<Badge className="bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300">
                             Paid
+                          </Badge>) : (r.paidAmount ?? 0) > 0 ? (<Badge className="bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-300">
+                            Partial
                           </Badge>) : (<Badge className="bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
                             Unpaid
                           </Badge>)}
@@ -315,9 +326,13 @@ export default function BillingView() {
               <div className="mt-1 flex items-center justify-between">
                 <span className="text-muted-foreground">Amount due</span>
                 <span className="font-semibold text-blue-600 dark:text-blue-400">
-                  {formatCurrency(selected.cost)}
+                  {formatCurrency(remainingBalance(selected))}
                 </span>
               </div>
+              {(selected.paidAmount ?? 0) > 0 && (<div className="mt-1 flex items-center justify-between text-xs text-muted-foreground">
+                  <span>Paid so far</span>
+                  <span>{formatCurrency(selected.paidAmount)} of {formatCurrency(selected.cost)}</span>
+                </div>)}
             </div>)}
 
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">

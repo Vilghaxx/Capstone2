@@ -6,6 +6,7 @@ import { z } from "zod";
 import { ArrowLeft } from "lucide-react";
 import { toast } from "sonner";
 import { useMyProfile, useUpdateMyProfile } from "@/hooks";
+import { useAuth } from "@/lib/auth-store";
 import { toastError } from "@/lib/api";
 import { useNav } from "@/lib/nav";
 import { Button } from "@/components/ui/button";
@@ -25,6 +26,7 @@ const profileFormSchema = z.object({
 });
 export default function PatientProfileEditView() {
     const navigate = useNav((s) => s.navigate);
+    const updateUser = useAuth((s) => s.updateUser);
     const { data, isLoading, isError } = useMyProfile();
     const updateProfile = useUpdateMyProfile();
     const patient = data === null || data === void 0 ? void 0 : data.patient;
@@ -57,6 +59,7 @@ export default function PatientProfileEditView() {
     async function onSubmit(values) {
         try {
             await updateProfile.mutateAsync(values);
+            updateUser({ name: values.name });
             toast.success("Profile updated");
             navigate("dashboard");
         }
@@ -103,7 +106,7 @@ export default function PatientProfileEditView() {
                 <FormField control={form.control} name="phone" render={({ field }) => (<FormItem>
                       <FormLabel>Phone</FormLabel>
                       <FormControl>
-                        <Input placeholder="+63 917 123 4567" {...field}/>
+                        <Input placeholder="+639171234567" {...field}/>
                       </FormControl>
                       <FormMessage />
                     </FormItem>)}/>

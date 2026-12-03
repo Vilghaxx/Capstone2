@@ -1,6 +1,6 @@
 const { Router } = require('express')
 const { db } = require('../db')
-const { authenticate, requireRole, withErrors } = require('../middleware')
+const { authenticate, requireRole, requirePatientAccess, withErrors } = require('../middleware')
 const { paymentFormSchema, handleValidationError } = require('../validate').default
 const { ROLES } = require('../constants')
 
@@ -15,7 +15,13 @@ router.get('/', authenticate, requireRole(ROLES.DENTIST, ROLES.ASSISTANT, ROLES.
 
   if (status === 'paid') where.paid = true
   else if (status === 'unpaid') where.paid = false
-  if (patientId) where.patientId = patientId
+
+  if (req.user.role === ROLES.PATIENT) {
+    if (!req.user.patientRef) return res.json([])
+    where.patientId = req.user.patientRef
+  } else if (patientId) {
+    where.patientId = patientId
+  }
 
   const treatments = await db.treatment.findMany({
     where,
@@ -40,41 +46,57 @@ router.get('/', authenticate, requireRole(ROLES.DENTIST, ROLES.ASSISTANT, ROLES.
   return res.json(data)
 }))
 
-// GET /api/billing/summary
-router.get('/summary', authenticate, withErrors(async (req, res) => {
-  const [allAgg, paidAgg, unpaidAgg] = await Promise.all([
-    db.treatment.aggregate({ _sum: { cost: true }, _count: true }),
-    db.treatment.aggregate({ _sum: { cost: true }, _count: true, where: { paid: true } }),
-    db.treatment.aggregate({ _sum: { cost: true }, _count: true, where: { paid: false } }),
-  ])
+function summarizeTreatments(treatments) {
+  let totalRevenue = 0
+  let collected = 0
+  let paidCount = 0
+  let unpaidCount = 0
 
-  return res.json({
-    totalRevenue: allAgg._sum.cost ?? 0,
-    collected: paidAgg._sum.cost ?? 0,
-    unpaid: unpaidAgg._sum.cost ?? 0,
-    treatmentCount: allAgg._count,
-    paidCount: paidAgg._count,
-    unpaidCount: unpaidAgg._count,
-  })
+  for (const t of treatments) {
+    const cost = typeof t.cost === 'number' ? t.cost : 0
+    totalRevenue += cost
+    if (t.paid) {
+      paidCount++
+      collected += typeof t.paidAmount === 'number' ? Math.min(t.paidAmount, cost) : cost
+    } else {
+      unpaidCount++
+      collected += typeof t.paidAmount === 'number' ? Math.min(t.paidAmount, cost) : 0
+    }
+  }
+
+  const round2 = (n) => Math.round(n * 100) / 100
+  const totalRounded = round2(totalRevenue)
+  const collectedRounded = round2(collected)
+  return {
+    totalRevenue: totalRounded,
+    collected: collectedRounded,
+    unpaid: round2(Math.max(0, totalRounded - collectedRounded)),
+    treatmentCount: treatments.length,
+    paidCount,
+    unpaidCount,
+  }
+}
+
+// GET /api/billing/summary
+router.get('/summary', authenticate, requireRole(ROLES.DENTIST, ROLES.ASSISTANT), withErrors(async (_req, res) => {
+  const treatments = await db.treatment.findMany()
+  return res.json(summarizeTreatments(treatments))
 }))
 
 // GET /api/billing/:id  (patientId)
-router.get('/:id', authenticate, withErrors(async (req, res) => {
+router.get('/:id', authenticate, requirePatientAccess((req) => req.params.id), withErrors(async (req, res) => {
   const patientId = req.params.id
-
-  const [treatments, allAgg, paidAgg] = await Promise.all([
-    db.treatment.findMany({ where: { patientId }, orderBy: { date: 'desc' } }),
-    db.treatment.aggregate({ _sum: { cost: true }, _count: true, where: { patientId } }),
-    db.treatment.aggregate({ _sum: { cost: true }, where: { patientId, paid: true } }),
-  ])
-
-  const totalCost = allAgg._sum.cost ?? 0
-  const paid = paidAgg._sum.cost ?? 0
-  const unpaid = totalCost - paid
+  const treatments = await db.treatment.findMany({ where: { patientId }, orderBy: { date: 'desc' } })
+  const s = summarizeTreatments(treatments)
 
   return res.json({
     data: treatments,
-    summary: { totalCost, paid, unpaid, count: allAgg._count },
+    summary: {
+      totalCost: s.totalRevenue,
+      paid: s.collected,
+      unpaid: s.unpaid,
+      count: s.treatmentCount,
+    },
   })
 }))
 
@@ -95,14 +117,48 @@ router.put('/:id/pay', authenticate, requireRole(ROLES.DENTIST, ROLES.ASSISTANT)
   const existing = await db.treatment.findUnique({ where: { id: treatmentId } })
   if (!existing) return res.status(404).json({ error: 'Treatment not found' })
 
+  const cost = typeof existing.cost === 'number' ? existing.cost : 0
+  const prevPaid = typeof existing.paidAmount === 'number'
+    ? existing.paidAmount
+    : existing.paid ? cost : 0
+
+  if (existing.paid && prevPaid >= cost) {
+    return res.status(400).json({ error: 'Treatment is already fully paid' })
+  }
+
+  const remaining = Math.max(0, Math.round((cost - prevPaid) * 100) / 100)
+  if (paidAmount > remaining + 0.01) {
+    return res.status(400).json({
+      error: `Payment amount exceeds remaining balance of ${remaining.toFixed(2)}`,
+    })
+  }
+
+  const newTotalPaid = Math.round((prevPaid + paidAmount) * 100) / 100
+  const isFullyPaid = newTotalPaid >= Math.max(0, cost - 0.005)
+  const paidAt = new Date()
+  const existingPayments = Array.isArray(existing.payments)
+    ? existing.payments
+    : existing.payments && typeof existing.payments === 'object'
+      ? Object.values(existing.payments)
+      : []
+
   const updated = await db.treatment.update({
     where: { id: treatmentId },
     data: {
-      paid: true,
-      paidAt: new Date(),
+      paid: isFullyPaid,
+      paidAt,
       paidBy: req.user.name,
       paymentMethod,
-      paidAmount,
+      paidAmount: isFullyPaid ? Math.min(newTotalPaid, cost) : newTotalPaid,
+      payments: [
+        ...existingPayments,
+        {
+          amount: paidAmount,
+          paymentMethod,
+          paidAt: paidAt.toISOString(),
+          paidBy: req.user.name,
+        },
+      ],
     },
   })
 

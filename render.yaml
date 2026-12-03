@@ -11,15 +11,23 @@ services:
     startCommand: bash start.sh
     healthCheckPath: /api
     envVars:
-      - key: FIREBASE_KEY_PATH
-        value: sonidodentalsystem-firebase-adminsdk-fbsvc-5784825144.json
+      - key: NODE_ENV
+        value: production
+      - key: FIREBASE_SERVICE_ACCOUNT
+        sync: false # base64-encoded service account JSON (since *.json keys are gitignored)
       - key: FIREBASE_DATABASE_URL
         value: https://sonidodentalsystem-default-rtdb.asia-southeast1.firebasedatabase.app
       - key: JWT_SECRET
         generateValue: true
       - key: GOOGLE_CLIENT_ID
         value: 933171086472-ajmje2ohi7tieracdqa3l6muk9mpkblf.apps.googleusercontent.com # full client ID; audience must match the ID token
-      - key: NEXT_PUBLIC_API_URL
+      - key: NEXT_PUBLIC_GOOGLE_CLIENT_ID
+        value: 933171086472-ajmje2ohi7tieracdqa3l6muk9mpkblf.apps.googleusercontent.com
+      - key: DENTIST_EMAILS
+        sync: false # comma-separated clinic dentist email(s)
+      - key: ASSISTANT_EMAILS
+        sync: false # comma-separated clinic assistant email(s)
+      - key: CORS_ORIGIN
         value: https://dental-system-go24.onrender.com # update with your service URL
       - key: NODE_OPTIONS
         value: --max-old-space-size=4096

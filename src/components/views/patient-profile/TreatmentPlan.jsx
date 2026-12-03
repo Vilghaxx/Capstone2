@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { ClipboardList, Save } from "lucide-react";
 import { useIsDentist } from "@/lib/auth-store";
@@ -21,9 +21,13 @@ export function TreatmentPlan({ patientId }) {
     const [selectedTooth, setSelectedTooth] = useState("");
     const [planText, setPlanText] = useState("");
     const tooth = (teeth ?? []).find((t) => String(t.toothNumber) === selectedTooth);
-    useEffect(() => {
-        setPlanText(tooth?.treatmentPlan ?? "");
-    }, [selectedTooth, tooth]);
+    const serverPlan = tooth?.treatmentPlan ?? "";
+    const [syncedKey, setSyncedKey] = useState(`${selectedTooth}:${serverPlan}`);
+    const nextKey = `${selectedTooth}:${serverPlan}`;
+    if (nextKey !== syncedKey) {
+        setSyncedKey(nextKey);
+        setPlanText(serverPlan);
+    }
     async function handleSave() {
         if (!selectedTooth) {
             toast.error("Select a tooth first.");

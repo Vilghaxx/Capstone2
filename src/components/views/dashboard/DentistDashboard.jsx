@@ -2,7 +2,7 @@
 import { useMemo } from "react";
 import { Users, CalendarDays, CalendarPlus, ClipboardList, AlertCircle, Activity, } from "lucide-react";
 import { useNav } from "@/lib/nav";
-import { usePatients, useAppointments, useBillingSummary, } from "@/hooks";
+import { usePatientDirectory, useAppointments, useBillingSummary, } from "@/hooks";
 import { StatCard } from "./StatCard";
 import { QuickActions } from "./QuickActionCard";
 import { AppointmentListCard } from "./AppointmentListCard";
@@ -13,34 +13,31 @@ import { getUpcomingAppointments, countPendingAppointments, } from "./dashboard-
 export function DentistDashboard() {
     var _a, _b, _c;
     const navigate = useNav((s) => s.navigate);
-    // Light fetch to read the `total` count.
-    const patientsQuery = usePatients("", 1, 1);
+    // Lightweight directory gives both total count and id -> name mapping in one query.
+    const directoryQuery = usePatientDirectory();
     // All appointments (staff scope).
     const apptsQuery = useAppointments();
     const billingQuery = useBillingSummary();
-    // Larger patient page so we can map patientId → name without an extra
-    // endpoint.
-    const patientsLookup = usePatients("", 1, 200);
-    const totalPatients = (_b = (_a = patientsQuery.data) === null || _a === void 0 ? void 0 : _a.total) !== null && _b !== void 0 ? _b : 0;
+    const totalPatients = (_b = (_a = directoryQuery.data) === null || _a === void 0 ? void 0 : _a.total) !== null && _b !== void 0 ? _b : 0;
     const billing = billingQuery.data;
     const patientNameById = useMemo(() => {
         var _a, _b;
         const map = new Map();
-        for (const patient of (_b = (_a = patientsLookup.data) === null || _a === void 0 ? void 0 : _a.data) !== null && _b !== void 0 ? _b : []) {
+        for (const patient of (_b = (_a = directoryQuery.data) === null || _a === void 0 ? void 0 : _a.data) !== null && _b !== void 0 ? _b : []) {
             map.set(patient.id, patient.name);
         }
         return map;
-    }, [patientsLookup.data]);
+    }, [directoryQuery.data]);
     const upcoming = useMemo(() => getUpcomingAppointments(apptsQuery.data).slice(0, 5), [apptsQuery.data]);
     const upcomingCount = useMemo(() => getUpcomingAppointments(apptsQuery.data).length, [apptsQuery.data]);
     const pendingCount = useMemo(() => countPendingAppointments(apptsQuery.data), [apptsQuery.data]);
-    const statsLoading = patientsQuery.isLoading ||
+    const statsLoading = directoryQuery.isLoading ||
         apptsQuery.isLoading ||
         billingQuery.isLoading;
     return (<div className="space-y-6">
       {/* Stats row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 xs:gap-4 lg:gap-5">
-        <StatCard label="Total Patients" value={totalPatients} icon={Users} accent="bg-blue-500" hint="Registered in the clinic" loading={patientsQuery.isLoading} onClick={() => navigate("patients")}/>
+        <StatCard label="Total Patients" value={totalPatients} icon={Users} accent="bg-blue-500" hint="Registered in the clinic" loading={directoryQuery.isLoading} onClick={() => navigate("patients")}/>
         <StatCard label="Upcoming Appointments" value={upcomingCount} icon={CalendarDays} accent="bg-sky-500" hint="Pending or scheduled" loading={apptsQuery.isLoading} onClick={() => navigate("appointments")}/>
         <StatCard label="Total Treatments" value={(_c = billing === null || billing === void 0 ? void 0 : billing.treatmentCount) !== null && _c !== void 0 ? _c : 0} icon={Activity} accent="bg-amber-500" hint="Billed procedures" loading={billingQuery.isLoading} onClick={() => navigate("billing")}/>
         <StatCard label="Pending Requests" value={pendingCount} icon={AlertCircle} accent="bg-rose-500" hint="Awaiting your approval" loading={apptsQuery.isLoading} onClick={() => navigate("appointments")}/>

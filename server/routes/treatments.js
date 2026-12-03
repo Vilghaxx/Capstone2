@@ -1,6 +1,6 @@
 const { Router } = require('express')
 const { db } = require('../db')
-const { authenticate, requireRole, withErrors } = require('../middleware')
+const { authenticate, requireRole, requirePatientAccess, withErrors } = require('../middleware')
 const { treatmentFormSchema, treatmentUpdateSchema, handleValidationError } = require('../validate').default
 const { ROLES, TOOTH_STATUSES } = require('../constants')
 
@@ -64,8 +64,24 @@ router.post('/', authenticate, requireRole(ROLES.DENTIST), withErrors(async (req
   return res.status(201).json(treatment)
 }))
 
+// GET /api/treatments/tooth/:patientId/:toothNumber
+router.get('/tooth/:patientId/:toothNumber', authenticate, requirePatientAccess((req) => req.params.patientId), withErrors(async (req, res) => {
+  const { patientId, toothNumber } = req.params
+  const toothNum = Number(toothNumber)
+  if (Number.isNaN(toothNum)) {
+    return res.json([])
+  }
+
+  const treatments = await db.treatment.findMany({
+    where: { patientId, toothNumber: toothNum },
+    orderBy: { date: 'desc' },
+  })
+
+  return res.json(treatments)
+}))
+
 // GET /api/treatments/:id (patientId)
-router.get('/:id', authenticate, withErrors(async (req, res) => {
+router.get('/:id', authenticate, requirePatientAccess((req) => req.params.id), withErrors(async (req, res) => {
   const patientId = req.params.id
 
   const treatments = await db.treatment.findMany({
@@ -99,22 +115,6 @@ router.put('/:id', authenticate, requireRole(ROLES.DENTIST), withErrors(async (r
   })
 
   return res.json(updated)
-}))
-
-// GET /api/treatments/tooth/:patientId/:toothNumber
-router.get('/tooth/:patientId/:toothNumber', authenticate, withErrors(async (req, res) => {
-  const { patientId, toothNumber } = req.params
-  const toothNum = Number(toothNumber)
-  if (Number.isNaN(toothNum)) {
-    return res.json([])
-  }
-
-  const treatments = await db.treatment.findMany({
-    where: { patientId, toothNumber: toothNum },
-    orderBy: { date: 'desc' },
-  })
-
-  return res.json(treatments)
 }))
 
 module.exports = router

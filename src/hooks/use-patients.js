@@ -9,6 +9,12 @@ export function usePatients(search = "", page = 1, limit = 50) {
         placeholderData: keepPreviousData,
     });
 }
+export function usePatientDirectory() {
+    return useQuery({
+        queryKey: queryKeys.patientDirectory(),
+        queryFn: () => apiClient.get("/api/patients/directory"),
+    });
+}
 export function usePatient(id) {
     return useQuery({
         queryKey: queryKeys.patientDetail(id !== null && id !== void 0 ? id : ""),
@@ -29,6 +35,18 @@ export function useUpdatePatient() {
     const queryClient = useQueryClient();
     return useMutation({
         mutationFn: ({ id, data }) => apiClient.put(`/api/patients/${id}`, data),
+        onSuccess: (patient) => {
+            queryClient.invalidateQueries({ queryKey: ["patients"] });
+            queryClient.invalidateQueries({
+                queryKey: queryKeys.patientDetail(patient.id),
+            });
+        },
+    });
+}
+export function useUpdatePatientNotes() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: ({ id, notes }) => apiClient.put(`/api/patients/${id}/notes`, { notes }),
         onSuccess: (patient) => {
             queryClient.invalidateQueries({ queryKey: ["patients"] });
             queryClient.invalidateQueries({

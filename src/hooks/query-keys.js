@@ -7,6 +7,7 @@
  */
 export const queryKeys = {
     patientsList: (search, page, limit) => ["patients", { search, page, limit }],
+    patientDirectory: () => ["patients", "directory"],
     patientDetail: (id) => ["patient", id],
     teeth: (patientId) => ["teeth", patientId],
     treatments: (patientId) => ["treatments", patientId],

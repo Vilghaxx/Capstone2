@@ -153,8 +153,8 @@ function generateMonthSchedule(startDate: Date, patientIds: string[], userId: st
   }> = []
   const workingDays = 22
   const timeSlots = [
-    '08:00', '08:30', '09:00', '09:30', '10:00', '10:30',
-    '13:00', '13:30', '14:00', '14:30', '15:00', '15:30', '16:00',
+    '09:00', '10:00', '11:00',
+    '13:00', '14:00', '15:00', '16:00',
   ]
 
   // Track appointments per patient to enforce max 3 active at a time
@@ -168,14 +168,14 @@ function generateMonthSchedule(startDate: Date, patientIds: string[], userId: st
 
     const dateStr = formatDate(date)
 
-    // Morning: 4-6 slots
-    const morningSlots = timeSlots.slice(0, 6)
-    const morningCount = faker.number.int({ min: 3, max: 5 })
+    // Morning: 2-3 slots (09:00-11:00)
+    const morningSlots = timeSlots.slice(0, 3)
+    const morningCount = faker.number.int({ min: 2, max: 3 })
     const shuffledMorning = [...morningSlots].sort(() => Math.random() - 0.5).slice(0, morningCount)
 
-    // Afternoon: 2-4 slots
-    const afternoonSlots = timeSlots.slice(6)
-    const afternoonCount = faker.number.int({ min: 2, max: 4 })
+    // Afternoon: 2-3 slots (13:00-16:00)
+    const afternoonSlots = timeSlots.slice(3)
+    const afternoonCount = faker.number.int({ min: 2, max: 3 })
     const shuffledAfternoon = [...afternoonSlots].sort(() => Math.random() - 0.5).slice(0, afternoonCount)
 
     const daySlots = [...shuffledMorning, ...shuffledAfternoon].sort()
@@ -263,7 +263,7 @@ async function phaseAppointments(patients: Array<{ patientId: string; userId: st
     const updates: Record<string, unknown> = {}
     for (const a of batch) {
       const id = db.ref('appointments').push().key
-      updates[`appointments/${id}`] = { ...a, date: new Date(a.date), id, createdAt: now(), updatedAt: now() }
+      updates[`appointments/${id}`] = { ...a, date: new Date(`${a.date}T00:00:00.000Z`).toISOString(), id, createdAt: now(), updatedAt: now() }
     }
     await db.ref().update(updates)
     written += batch.length
@@ -275,7 +275,7 @@ async function phaseAppointments(patients: Array<{ patientId: string; userId: st
     const updates: Record<string, unknown> = {}
     for (const a of batch) {
       const id = db.ref('appointments').push().key
-      updates[`appointments/${id}`] = { ...a, date: new Date(a.date), id, createdAt: now(), updatedAt: now() }
+      updates[`appointments/${id}`] = { ...a, date: new Date(`${a.date}T00:00:00.000Z`).toISOString(), id, createdAt: now(), updatedAt: now() }
     }
     await db.ref().update(updates)
     written += batch.length
@@ -306,7 +306,8 @@ async function phaseTreatments(patients: Array<{ patientId: string; name: string
     const toothNumber = pick(PERMANENT_TEETH)
     const proc = pick(PROCEDURES)
     const isPaid = Math.random() < 0.65
-    const paidAt = isPaid ? new Date(appt.date) : null
+    const isoDate = new Date(`${appt.date}T00:00:00.000Z`).toISOString()
+    const paidAt = isPaid ? isoDate : null
     const txn: Record<string, unknown> = {
       patientId: appt.patientId,
       toothNumber,
@@ -314,7 +315,7 @@ async function phaseTreatments(patients: Array<{ patientId: string; name: string
       notes: Math.random() < 0.5 ? pick(['Patient tolerated well', 'Follow-up scheduled', 'Minor bleeding, resolved', 'Prescribed antibiotics', 'Slight swelling noted']) : '',
       cost: proc.cost,
       followUpDate: Math.random() < 0.3 ? daysFromNow(faker.number.int({ min: 10, max: 60 })) : null,
-      date: new Date(appt.date),
+      date: isoDate,
       dentistId: 'seed',
       dentistName: 'Dr. Amara Reyes',
       paid: isPaid,

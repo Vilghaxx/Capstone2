@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "sonner";
-import { useCreateAppointment, usePatients, } from "@/hooks";
+import { useCreateAppointment, usePatientDirectory, } from "@/hooks";
 import { appointmentFormSchema, } from "@/lib/schemas/appointment-schema";
 import { APPOINTMENT_TYPES, APPOINTMENT_TIME_SLOTS } from "@/lib/format";
 import { formatDateToLocalYearMonthDay } from "@/lib/date-utils";
@@ -24,7 +24,7 @@ import { formatAppointmentTypeLabel, reportError } from "./helpers";
  */
 export function NewAppointmentDialog({ open, onOpenChange, preset, }) {
     var _a, _b, _c;
-    const { data: patientsData, isLoading: patientsLoading } = usePatients("", 1, 200);
+    const { data: patientsData, isLoading: patientsLoading } = usePatientDirectory();
     const patients = (_a = patientsData === null || patientsData === void 0 ? void 0 : patientsData.data) !== null && _a !== void 0 ? _a : [];
     const createAppointment = useCreateAppointment();
     const form = useForm({

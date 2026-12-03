@@ -45,6 +45,8 @@ export function useUpdateTreatment() {
             queryClient.invalidateQueries({ queryKey: ["treatments"] });
             queryClient.invalidateQueries({ queryKey: ["toothTreatments"] });
             queryClient.invalidateQueries({ queryKey: ["billing"] });
+            queryClient.invalidateQueries({ queryKey: ["billingSummary"] });
+            queryClient.invalidateQueries({ queryKey: ["patientBilling"] });
         },
     });
 }

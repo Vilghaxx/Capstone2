@@ -1,12 +1,11 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Calendar as CalendarIcon, Info, Loader2, Plus } from "lucide-react";
 import { useAuth } from "@/lib/auth-store";
 import { useNav } from "@/lib/nav";
-import { apiClient } from "@/lib/api";
 import { APPOINTMENT_TIME_SLOTS, APPOINTMENT_TYPES, APPOINTMENT_TYPE_META, } from "@/lib/format";
-import { useCreateAppointment, useMyProfile } from "@/hooks";
+import { useCreateAppointment, useMyProfile, useSchedule } from "@/hooks";
 import { formatYearMonthDayForDisplay, formatDateToLocalYearMonthDay } from "@/lib/date-utils";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, } from "@/components/ui/card";
@@ -67,10 +66,6 @@ export default function PatientBookView() {
     const createAppt = useCreateAppointment();
     const { data: profile, isLoading: profileLoading } = useMyProfile();
     const [selectedDate, setSelectedDate] = useState(new Date());
-    const [slots, setSlots] = useState([]);
-    const [blockedSlots, setBlockedSlots] = useState([]);
-    const [loading, setLoading] = useState(false);
-    const [error, setError] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     // Booking dialog state
     const [dialogOpen, setDialogOpen] = useState(false);
@@ -84,19 +79,9 @@ export default function PatientBookView() {
     const [hmoAccountNo, setHmoAccountNo] = useState("");
     const [hmoBirthDate, setHmoBirthDate] = useState("");
     const selectedDateStr = formatDateToLocalYearMonthDay(selectedDate);
-    // Fetch schedule when date changes
-    useEffect(() => {
-        setError(false);
-        setLoading(true);
-        apiClient
-            .get(`/api/appointments/schedule?date=${selectedDateStr}`)
-            .then((data) => {
-                setSlots(data.appointments ?? []);
-                setBlockedSlots(data.blockedSlots ?? []);
-            })
-            .catch(() => setError(true))
-            .finally(() => setLoading(false));
-    }, [selectedDateStr]);
+    const { data: scheduleData, isLoading: loading, isError: error, refetch: refetchSchedule } = useSchedule(selectedDateStr);
+    const slots = useMemo(() => scheduleData?.appointments ?? [], [scheduleData]);
+    const blockedSlots = useMemo(() => scheduleData?.blockedSlots ?? [], [scheduleData]);
     // Map time -> schedule slot
     const slotByTime = useMemo(() => {
         const map = new Map();
@@ -149,9 +134,7 @@ export default function PatientBookView() {
             });
             toast.success("Appointment requested!");
             setDialogOpen(false);
-            // Refetch schedule to reflect the new booking
-            const updated = await apiClient.get(`/api/appointments/schedule?date=${selectedDateStr}`);
-            setSlots(updated.appointments ?? []);
+            await refetchSchedule();
         }
         catch (err) {
             const message = err instanceof Error

@@ -8,10 +8,11 @@ import { Button } from "@/components/ui/button";
  * Shows a sun icon in light mode, moon icon in dark mode, with a
  * rotate + fade crossfade on switch.
  */
+const emptySubscribe = () => () => {};
+
 export function ThemeToggle({ className }) {
     const { theme, setTheme, resolvedTheme } = useTheme();
-    const [mounted, setMounted] = React.useState(false);
-    React.useEffect(() => setMounted(true), []);
+    const mounted = React.useSyncExternalStore(emptySubscribe, () => true, () => false);
     const isDark = (resolvedTheme !== null && resolvedTheme !== void 0 ? resolvedTheme : theme) === "dark";
     // Avoid hydration mismatch — render a stable placeholder until mounted.
     if (!mounted) {

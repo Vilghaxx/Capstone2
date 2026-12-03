@@ -3,10 +3,70 @@ const { db } = require('../db')
 const { signToken } = require('../auth')
 const { googleCredentialSchema, profileUpdateSchema, handleValidationError } = require('../validate').default
 const { ROLES, TOOTH_STATUSES, PERMANENT_TEETH } = require('../constants')
-const { authenticate, withErrors } = require('../middleware')
+const { authenticate, clearUserCache, withErrors } = require('../middleware')
 const { OAuth2Client } = require('google-auth-library')
 
 const router = Router()
+
+function parseEmailList(raw) {
+  return new Set(
+    String(raw || '')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+  )
+}
+
+async function resolveNewUserRole(email) {
+  const dentistEmails = parseEmailList(process.env.DENTIST_EMAILS)
+  const assistantEmails = parseEmailList(process.env.ASSISTANT_EMAILS)
+  const normalizedEmail = String(email || '').trim().toLowerCase()
+
+  if (dentistEmails.size > 0 || assistantEmails.size > 0) {
+    if (dentistEmails.has(normalizedEmail)) return ROLES.DENTIST
+    if (assistantEmails.has(normalizedEmail)) return ROLES.ASSISTANT
+    return ROLES.PATIENT
+  }
+
+  if (process.env.NODE_ENV === 'production') {
+    console.warn('[auth] DENTIST_EMAILS/ASSISTANT_EMAILS not set — falling back to registration-order roles')
+  }
+  const userCount = await db.user.count()
+  if (userCount === 0) return ROLES.DENTIST
+  if (userCount === 1) return ROLES.ASSISTANT
+  return ROLES.PATIENT
+}
+
+function authResponse(user) {
+  const payload = {
+    sub: user.id,
+    username: user.username,
+    role: user.role,
+    name: user.name,
+    patientRef: user.patientRef ?? null,
+  }
+  return {
+    token: signToken(payload),
+    user: {
+      id: user.id,
+      username: user.username,
+      role: user.role,
+      name: user.name,
+      patientRef: user.patientRef ?? null,
+    },
+  }
+}
+
+async function generateUniqueUsername(email) {
+  const baseUsername = email.split('@')[0].replace(/[^a-zA-Z0-9_-]/g, '_') || 'user'
+  let username = baseUsername
+  let suffix = 0
+  while (await db.user.findUnique({ where: { username } })) {
+    suffix++
+    username = `${baseUsername}${suffix}`
+  }
+  return username
+}
 
 // POST /api/auth/google
 router.post('/google', withErrors(async (req, res) => {
@@ -40,91 +100,53 @@ router.post('/google', withErrors(async (req, res) => {
   // Returning Google user → log in directly
   const existingByGoogleId = await db.user.findUnique({ where: { googleId } })
   if (existingByGoogleId) {
-    return res.json({
-      token: signToken({
-        sub: existingByGoogleId.id,
-        username: existingByGoogleId.username,
-        role: existingByGoogleId.role,
-        name: existingByGoogleId.name,
-        patientRef: existingByGoogleId.patientRef ?? null,
-      }),
-      user: {
-        id: existingByGoogleId.id,
-        username: existingByGoogleId.username,
-        role: existingByGoogleId.role,
-        name: existingByGoogleId.name,
-        patientRef: existingByGoogleId.patientRef ?? null,
-      },
-    })
+    return res.json(authResponse(existingByGoogleId))
   }
 
-  // Lookup: patient(email) → user(patientRef) for linking
+  // Lookup: patient(email) → link to existing user (only if unlinked) or
+  // attach a new patient user account to the staff-created patient record.
   const existingPatient = await db.patient.findUnique({ where: { email } })
   if (existingPatient) {
     const linkedUser = await db.user.findUnique({ where: { patientRef: existingPatient.id } })
     if (linkedUser) {
+      if (linkedUser.googleId && linkedUser.googleId !== googleId) {
+        return res.status(409).json({
+          error: 'This email is already linked to another Google account.',
+        })
+      }
       const user = await db.user.update({
         where: { id: linkedUser.id },
         data: { googleId, email: linkedUser.email || email },
       })
-      return res.json({
-        token: signToken({
-          sub: user.id,
-          username: user.username,
-          role: user.role,
-          name: user.name,
-          patientRef: user.patientRef ?? null,
-        }),
-        user: {
-          id: user.id,
-          username: user.username,
-          role: user.role,
-          name: user.name,
-          patientRef: user.patientRef ?? null,
+      clearUserCache(user.id)
+      return res.json(authResponse(user))
+    }
+
+    const role = await resolveNewUserRole(email)
+    if (role === ROLES.PATIENT) {
+      const username = await generateUniqueUsername(email)
+      const newUser = await db.user.create({
+        data: {
+          username,
+          role: ROLES.PATIENT,
+          name: existingPatient.name || name,
+          email,
+          googleId,
+          patientRef: existingPatient.id,
         },
       })
+      return res.status(201).json(authResponse(newUser))
     }
   }
 
-  // Determine role by registration order
-  const userCount = await db.user.count()
-  let role
-  if (userCount === 0) {
-    role = ROLES.DENTIST
-  } else if (userCount === 1) {
-    role = ROLES.ASSISTANT
-  } else {
-    role = ROLES.PATIENT
-  }
-
-  const baseUsername = email.split('@')[0].replace(/[^a-zA-Z0-9_-]/g, '_')
-  let username = baseUsername
-  let suffix = 0
-  while (await db.user.findUnique({ where: { username } })) {
-    suffix++
-    username = `${baseUsername}${suffix}`
-  }
+  const role = await resolveNewUserRole(email)
+  const username = await generateUniqueUsername(email)
 
   if (role === ROLES.DENTIST || role === ROLES.ASSISTANT) {
     const newUser = await db.user.create({
       data: { username, role, name, email, googleId },
     })
-    return res.status(201).json({
-      token: signToken({
-        sub: newUser.id,
-        username: newUser.username,
-        role: newUser.role,
-        name: newUser.name,
-        patientRef: null,
-      }),
-      user: {
-        id: newUser.id,
-        username: newUser.username,
-        role: newUser.role,
-        name: newUser.name,
-        patientRef: null,
-      },
-    })
+    return res.status(201).json(authResponse(newUser))
   }
 
   // Patient: create user + patient record + teeth
@@ -150,25 +172,10 @@ router.post('/google', withErrors(async (req, res) => {
     }))
     await tx.tooth.createMany({ data: teethData })
 
-    return { user: newUser, patient: newPatient }
+    return { user: { ...newUser, patientRef: newPatient.id }, patient: newPatient }
   })
 
-  return res.status(201).json({
-    token: signToken({
-      sub: result.user.id,
-      username: result.user.username,
-      role: result.user.role,
-      name: result.user.name,
-      patientRef: result.patient.id,
-    }),
-    user: {
-      id: result.user.id,
-      username: result.user.username,
-      role: result.user.role,
-      name: result.user.name,
-      patientRef: result.patient.id,
-    },
-  })
+  return res.status(201).json(authResponse(result.user))
 }))
 
 // GET /api/auth/me
@@ -221,7 +228,8 @@ router.put('/profile', authenticate, withErrors(async (req, res) => {
     data: {
       name: parsed.data.name,
       phone: parsed.data.phone,
-      email: parsed.data.email,
+      // Keep the account's verified email immutable on self-service profile edits.
+      email: existing.email || parsed.data.email,
       dateOfBirth: parsed.data.dateOfBirth,
       address: parsed.data.address ?? '',
       allergies: parsed.data.allergies ?? '',
@@ -235,6 +243,7 @@ router.put('/profile', authenticate, withErrors(async (req, res) => {
       where: { id: req.user.sub },
       data: { name: parsed.data.name },
     })
+    clearUserCache(req.user.sub)
   }
 
   return res.json(updated)

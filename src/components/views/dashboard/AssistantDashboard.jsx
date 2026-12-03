@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState } from "@/components/common/EmptyState";
 import { useNav } from "@/lib/nav";
-import { usePatients, useAppointments, useBillingSummary, useBilling, } from "@/hooks";
+import { usePatientDirectory, useAppointments, useBillingSummary, useBilling, } from "@/hooks";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { StatCard } from "./StatCard";
 import { QuickActions } from "./QuickActionCard";
@@ -40,9 +40,7 @@ export function AssistantDashboard() {
     const apptsQuery = useAppointments();
     const billingQuery = useBillingSummary();
     const unpaidQuery = useBilling({ status: "unpaid" });
-    // Larger patient page so we can map patientId → name without an extra
-    // endpoint.
-    const patientsLookup = usePatients("", 1, 200);
+    const patientsLookup = usePatientDirectory();
     const billing = billingQuery.data;
     const patientNameById = useMemo(() => {
         var _a, _b;

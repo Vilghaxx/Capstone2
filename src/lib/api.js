@@ -1,6 +1,18 @@
 "use client";
 import { toast } from "sonner";
 const TOKEN_KEY = "radiograph_token";
+const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/+$/, "");
+let unauthorizedHandler = null;
+export function registerUnauthorizedHandler(handler) {
+    unauthorizedHandler = handler;
+}
+function resolveApiUrl(input) {
+    if (!API_BASE || typeof input !== "string")
+        return input;
+    if (input.startsWith("/api/") || input === "/api")
+        return `${API_BASE}${input}`;
+    return input;
+}
 export function getToken() {
     if (typeof window === "undefined")
         return null;
@@ -26,11 +38,12 @@ export async function apiFetch(input, init = {}) {
     if (init.body && !headers["Content-Type"]) {
         headers["Content-Type"] = "application/json";
     }
-    const res = await fetch(input, Object.assign(Object.assign({}, init), { headers }));
+    const res = await fetch(resolveApiUrl(input), Object.assign(Object.assign({}, init), { headers }));
     // Handle 401 — token expired or invalid
     if (res.status === 401) {
         setToken(null);
-        // Avoid toast spam during initial session restore — callers can catch.
+        if (unauthorizedHandler)
+            unauthorizedHandler();
     }
     const text = await res.text();
     let data = null;

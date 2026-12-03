@@ -93,7 +93,7 @@ function PatientFormFields({ control, }) {
         <FormField control={control} name="phone" render={({ field }) => (<FormItem>
               <FormLabel>Phone</FormLabel>
               <FormControl>
-                <Input placeholder="+63 917 123 4567" {...field}/>
+                <Input placeholder="+639171234567" {...field}/>
               </FormControl>
               <FormMessage />
             </FormItem>)}/>

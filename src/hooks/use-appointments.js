@@ -24,6 +24,7 @@ export function useCreateAppointment() {
         mutationFn: (payload) => apiClient.post("/api/appointments", payload),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["appointments"] });
+            queryClient.invalidateQueries({ queryKey: ["schedule"] });
         },
     });
 }
@@ -33,6 +34,7 @@ export function useUpdateAppointment() {
         mutationFn: ({ id, data }) => apiClient.put(`/api/appointments/${id}`, data),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["appointments"] });
+            queryClient.invalidateQueries({ queryKey: ["schedule"] });
         },
     });
 }
@@ -42,6 +44,7 @@ export function useDeleteAppointment() {
         mutationFn: (id) => apiClient.del(`/api/appointments/${id}`),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["appointments"] });
+            queryClient.invalidateQueries({ queryKey: ["schedule"] });
         },
     });
 }
@@ -51,6 +54,7 @@ export function useDeleteAppointments() {
         mutationFn: () => apiClient.del("/api/appointments"),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["appointments"] });
+            queryClient.invalidateQueries({ queryKey: ["schedule"] });
         },
     });
 }

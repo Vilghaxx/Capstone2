@@ -1,7 +1,10 @@
 import { z } from 'zod'
 import constants from './constants.js'
 
-const { isToothNumber } = constants
+const { isToothNumber, TOOTH_STATUSES, APPOINTMENT_STATUSES } = constants
+
+const toothStatusEnum = z.enum(Object.values(TOOTH_STATUSES))
+const appointmentStatusEnum = z.enum(Object.values(APPOINTMENT_STATUSES))
 
 const patientFormSchema = z.object({
   name: z.string().min(2, 'Name must be at least 2 characters'),
@@ -9,6 +12,10 @@ const patientFormSchema = z.object({
   email: z.string().email('Invalid email address'),
   dateOfBirth: z.string().min(1, 'Date of birth is required'),
   address: z.string().optional().default(''),
+  notes: z.string().max(1000, 'Notes must be under 1000 characters').optional().default(''),
+})
+
+const patientNotesSchema = z.object({
   notes: z.string().max(1000, 'Notes must be under 1000 characters').optional().default(''),
 })
 
@@ -21,7 +28,7 @@ const appointmentFormSchema = z.object({
   ),
   type: z.string().min(1, 'Type is required'),
   notes: z.string().max(1000, 'Notes must be under 1000 characters').optional().default(''),
-  status: z.string().optional().default('scheduled'),
+  status: appointmentStatusEnum.optional().default('scheduled'),
   paymentMethod: z.enum(['pay', 'hmo']).optional().default('pay'),
   hmoCompany: z.string().max(200).optional().default(''),
   hmoProvider: z.string().max(200).optional().default(''),
@@ -34,7 +41,7 @@ const appointmentFormSchema = z.object({
 )
 
 const appointmentUpdateSchema = z.object({
-  status: z.string().min(1).optional(),
+  status: appointmentStatusEnum.optional(),
   notes: z.string().max(1000, 'Notes must be under 1000 characters').optional(),
   time: z.string().min(1).optional().refine(
     (t) => !t || (/^\d{2}:\d{2}$/.test(t) && Number(t.split(':')[0]) >= 9 && Number(t.split(':')[0]) < 17),
@@ -50,7 +57,7 @@ const paymentFormSchema = z.object({
 })
 
 const toothUpdateSchema = z.object({
-  status: z.string().min(1, 'Status is required'),
+  status: toothStatusEnum,
   notes: z.string().max(1000, 'Notes must be under 1000 characters').nullable().optional(),
   treatmentPlan: z.string().max(2000, 'Treatment plan must be under 2000 characters').nullable().optional(),
   xrayData: z.string().max(4_000_000, 'X-ray image too large').nullable().optional(),
@@ -120,9 +127,10 @@ function handleValidationError(res, error) {
   })
 }
 
-export default {
+const validators = {
   googleCredentialSchema,
   patientFormSchema,
+  patientNotesSchema,
   profileUpdateSchema,
   appointmentFormSchema,
   appointmentUpdateSchema,
@@ -134,3 +142,5 @@ export default {
   patientAppointmentUpdateSchema,
   handleValidationError,
 }
+
+export default validators

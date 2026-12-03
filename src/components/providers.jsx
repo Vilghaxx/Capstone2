@@ -4,7 +4,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { GoogleOAuthProvider } from "@react-oauth/google";
 import { Toaster } from "@/components/ui/sonner";
 import { ErrorBoundary } from "@/components/common/ErrorBoundary";
-import { useAuth } from "@/lib/auth-store";
+import { useAuth, registerLogoutCallback } from "@/lib/auth-store";
+const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ||
+    "933171086472-ajmje2ohi7tieracdqa3l6muk9mpkblf.apps.googleusercontent.com";
 function makeQueryClient() {
     return new QueryClient({
         defaultOptions: {
@@ -28,11 +30,12 @@ function getQueryClient() {
 export function Providers({ children }) {
     const queryClient = getQueryClient();
     const restore = useAuth((state) => state.restore);
-    // Restore the session once on mount.
+    // Restore the session once on mount and wire query cache clearing on logout.
     useEffect(() => {
+        registerLogoutCallback(() => queryClient.clear());
         void restore();
-    }, [restore]);
-    return (<GoogleOAuthProvider clientId="933171086472-ajmje2ohi7tieracdqa3l6muk9mpkblf.apps.googleusercontent.com">
+    }, [queryClient, restore]);
+    return (<GoogleOAuthProvider clientId={GOOGLE_CLIENT_ID}>
       <QueryClientProvider client={queryClient}>
         <ErrorBoundary>{children}</ErrorBoundary>
         <Toaster richColors position="top-right"/>
