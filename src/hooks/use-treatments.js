@@ -26,11 +26,9 @@ export function useCreateTreatment() {
                 queryKey: queryKeys.treatments(patientId),
             });
             queryClient.invalidateQueries({ queryKey: queryKeys.teeth(patientId) });
-            if (typeof mutationVariables.toothNumber === "number") {
-                queryClient.invalidateQueries({
-                    queryKey: queryKeys.toothTreatments(patientId, mutationVariables.toothNumber),
-                });
-            }
+            queryClient.invalidateQueries({
+                queryKey: ["toothTreatments", patientId],
+            });
             queryClient.invalidateQueries({ queryKey: ["billing"] });
             queryClient.invalidateQueries({ queryKey: ["billingSummary"] });
             queryClient.invalidateQueries({ queryKey: ["patientBilling"] });

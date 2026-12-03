@@ -9,6 +9,7 @@ import { useCreateTreatment, useTeeth, useToothTreatments, useUpdateTooth, } fro
 import { treatmentFormSchema } from "@/lib/schemas/treatment-schema";
 import { formatCurrency, formatDate, TOOTH_STATUS_META, TOOTH_STATUSES, } from "@/lib/format";
 import { toothName } from "@/lib/teeth";
+import { PDA_LEGEND_CODES, PDA_LEGEND_MAP, TOOTH_SURFACES } from "@/lib/clinical-constants";
 import { toastError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -16,12 +17,19 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, } from "@/components/ui/select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue, } from "@/components/ui/select";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage, } from "@/components/ui/form";
 import { CharCount } from "@/components/common/CharCount";
 import { LoadingSpinner } from "@/components/common/LoadingSpinner";
 /** All possible tooth statuses, derived from the shared TOOTH_STATUSES map. */
 const ALL_TOOTH_STATUSES = Object.values(TOOTH_STATUSES);
+const PDA_CATEGORIES = ["Condition", "Restoration & Prosthetics", "Surgery & Status"];
+
+function normalizeSurfaces(val) {
+    if (Array.isArray(val)) return val.filter(Boolean);
+    if (val && typeof val === "object") return Object.values(val).filter(Boolean);
+    return [];
+}
 /**
  * Per-tooth modal opened from the dental chart. Combines three sections:
  *   1. A read-only banner for assistants (clinical edits are dentist-only).
@@ -44,31 +52,43 @@ export function ToothModal({ patientId, toothNumber, open, onOpenChange, }) {
     const teeth = useMemo(() => teethQuery.data ?? [], [teethQuery.data]);
     const tooth = useMemo(() => (toothNumber == null ? null : teeth.find((t) => t.toothNumber === toothNumber) ?? null), [teeth, toothNumber]);
     const treatments = (_b = toothTreatmentsQuery.data) !== null && _b !== void 0 ? _b : [];
-    // Status editor local state (synced to the loaded tooth). We use the
-    // "previous value" pattern so the drafts reset whenever the underlying
-    // tooth data changes OR the dialog re-opens, without needing a setState
-    // inside an effect.
-    const [statusDraft, setStatusDraft] = useState((_c = tooth === null || tooth === void 0 ? void 0 : tooth.status) !== null && _c !== void 0 ? _c : "healthy");
-    const [prevStatus, setPrevStatus] = useState(tooth === null || tooth === void 0 ? void 0 : tooth.status);
-    const [notesDraft, setNotesDraft] = useState((_d = tooth === null || tooth === void 0 ? void 0 : tooth.notes) !== null && _d !== void 0 ? _d : "");
-    const [prevNotes, setPrevNotes] = useState(tooth === null || tooth === void 0 ? void 0 : tooth.notes);
+    const serverSurfaces = normalizeSurfaces(tooth?.surfaces);
+    const serverCode = tooth?.conditionCode ?? "";
+    const serverSyncKey = `${toothNumber ?? ""}|${tooth?.status ?? "healthy"}|${tooth?.notes ?? ""}|${serverCode}|${serverSurfaces.join(",")}`;
+    const [statusDraft, setStatusDraft] = useState(tooth?.status ?? "healthy");
+    const [codeDraft, setCodeDraft] = useState(serverCode);
+    const [surfacesDraft, setSurfacesDraft] = useState(serverSurfaces);
+    const [notesDraft, setNotesDraft] = useState(tooth?.notes ?? "");
+    const [prevSyncKey, setPrevSyncKey] = useState(serverSyncKey);
     const [wasOpen, setWasOpen] = useState(false);
     if (open !== wasOpen) {
         setWasOpen(open);
         if (open) {
-            // Reset drafts to the underlying tooth when the modal opens.
-            setStatusDraft((_e = tooth === null || tooth === void 0 ? void 0 : tooth.status) !== null && _e !== void 0 ? _e : "healthy");
-            setNotesDraft((_f = tooth === null || tooth === void 0 ? void 0 : tooth.notes) !== null && _f !== void 0 ? _f : "");
-            setPrevStatus(tooth === null || tooth === void 0 ? void 0 : tooth.status);
-            setPrevNotes(tooth === null || tooth === void 0 ? void 0 : tooth.notes);
+            setStatusDraft(tooth?.status ?? "healthy");
+            setCodeDraft(serverCode);
+            setSurfacesDraft(serverSurfaces);
+            setNotesDraft(tooth?.notes ?? "");
+            setPrevSyncKey(serverSyncKey);
         }
     }
-    else if ((tooth === null || tooth === void 0 ? void 0 : tooth.status) !== prevStatus || (tooth === null || tooth === void 0 ? void 0 : tooth.notes) !== prevNotes) {
-        // Underlying tooth data changed while open — resync.
-        setPrevStatus(tooth === null || tooth === void 0 ? void 0 : tooth.status);
-        setPrevNotes(tooth === null || tooth === void 0 ? void 0 : tooth.notes);
-        setStatusDraft((_g = tooth === null || tooth === void 0 ? void 0 : tooth.status) !== null && _g !== void 0 ? _g : "healthy");
-        setNotesDraft((_h = tooth === null || tooth === void 0 ? void 0 : tooth.notes) !== null && _h !== void 0 ? _h : "");
+    else if (serverSyncKey !== prevSyncKey) {
+        setPrevSyncKey(serverSyncKey);
+        setStatusDraft(tooth?.status ?? "healthy");
+        setCodeDraft(serverCode);
+        setSurfacesDraft(serverSurfaces);
+        setNotesDraft(tooth?.notes ?? "");
+    }
+    function handleCodeChange(value) {
+        const nextCode = value === "__none" ? "" : value;
+        setCodeDraft(nextCode);
+        if (nextCode && PDA_LEGEND_MAP[nextCode]?.suggestedStatus) {
+            setStatusDraft(PDA_LEGEND_MAP[nextCode].suggestedStatus);
+        }
+    }
+    function toggleSurface(code) {
+        setSurfacesDraft((prev) =>
+            prev.includes(code) ? prev.filter((s) => s !== code) : [...prev, code]
+        );
     }
     // Add-treatment form. patientId/toothNumber are hidden fixed values.
     const addTreatmentForm = useForm({
@@ -77,6 +97,7 @@ export function ToothModal({ patientId, toothNumber, open, onOpenChange, }) {
             patientId,
             toothNumber: toothNumber !== null && toothNumber !== void 0 ? toothNumber : 11,
             procedure: "",
+            medicines: "",
             notes: "",
             cost: 0,
             followUpDate: null,
@@ -88,6 +109,7 @@ export function ToothModal({ patientId, toothNumber, open, onOpenChange, }) {
                 patientId,
                 toothNumber: toothNumber !== null && toothNumber !== void 0 ? toothNumber : 11,
                 procedure: "",
+                medicines: "",
                 notes: "",
                 cost: 0,
                 followUpDate: null,
@@ -103,6 +125,8 @@ export function ToothModal({ patientId, toothNumber, open, onOpenChange, }) {
                 toothNumber,
                 data: {
                     status: statusDraft,
+                    conditionCode: codeDraft || null,
+                    surfaces: surfacesDraft,
                     notes: notesDraft.trim() ? notesDraft : null,
                 },
             });
@@ -113,21 +137,22 @@ export function ToothModal({ patientId, toothNumber, open, onOpenChange, }) {
         }
     }
     async function onAddTreatment(values) {
-        var _a, _b;
         try {
             await createTreatment.mutateAsync({
                 patientId,
                 toothNumber: toothNumber !== null && toothNumber !== void 0 ? toothNumber : 11,
                 procedure: values.procedure,
-                notes: (_a = values.notes) !== null && _a !== void 0 ? _a : "",
+                medicines: values.medicines ?? "",
+                notes: values.notes ?? "",
                 cost: values.cost,
-                followUpDate: (_b = values.followUpDate) !== null && _b !== void 0 ? _b : null,
+                followUpDate: values.followUpDate ?? null,
             });
             toast.success("Treatment recorded");
             addTreatmentForm.reset({
                 patientId,
                 toothNumber: toothNumber !== null && toothNumber !== void 0 ? toothNumber : 11,
                 procedure: "",
+                medicines: "",
                 notes: "",
                 cost: 0,
                 followUpDate: null,
@@ -140,6 +165,7 @@ export function ToothModal({ patientId, toothNumber, open, onOpenChange, }) {
     const statusDisplayInfo = tooth
         ? TOOTH_STATUS_META[tooth.status]
         : TOOTH_STATUS_META.healthy;
+    const activePda = tooth?.conditionCode ? PDA_LEGEND_MAP[tooth.conditionCode] : null;
     return (<Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90vh] max-w-[90vw] overflow-y-auto sm:max-w-[600px]">
         <DialogHeader>
@@ -151,6 +177,9 @@ export function ToothModal({ patientId, toothNumber, open, onOpenChange, }) {
             <Badge className={cn("text-white", statusDisplayInfo.color)} variant="default">
               {statusDisplayInfo.label}
             </Badge>
+            {activePda && (<Badge variant="outline" title={activePda.label}>
+                {activePda.code} · {activePda.label}
+              </Badge>)}
           </DialogTitle>
           <DialogDescription>
             {(tooth === null || tooth === void 0 ? void 0 : tooth.lastTreatment)
@@ -158,6 +187,9 @@ export function ToothModal({ patientId, toothNumber, open, onOpenChange, }) {
                 ? ` • ${formatDate(tooth.lastTreatmentDate)}`
                 : ""}`
             : "No procedures recorded for this tooth yet."}
+            {serverSurfaces.length > 0 ? (<span className="mt-1 block text-foreground">
+                Affected Surfaces: {serverSurfaces.join(", ")}
+              </span>) : null}
             {(tooth === null || tooth === void 0 ? void 0 : tooth.notes) ? (<span className="mt-1 block text-foreground">
                 Progress Notes: {tooth.notes}
               </span>) : null}
@@ -176,15 +208,34 @@ export function ToothModal({ patientId, toothNumber, open, onOpenChange, }) {
           {/* Status editor — dentist only */}
           {isDentist && toothNumber != null && (<div className="space-y-3 rounded-md border p-3">
               <div className="flex items-center justify-between">
-                <h4 className="text-sm font-semibold">Update Status</h4>
+                <h4 className="text-sm font-semibold">Update Clinical Status &amp; PDA Code</h4>
                 <span className="text-xs text-muted-foreground">
                   Dentist only
                 </span>
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
+                  <label htmlFor="tooth-pda-select" className="text-xs font-medium text-muted-foreground">
+                    PDA Legend Code
+                  </label>
+                  <Select value={codeDraft || "__none"} onValueChange={handleCodeChange}>
+                    <SelectTrigger id="tooth-pda-select" className="w-full">
+                      <SelectValue placeholder="None"/>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__none">None</SelectItem>
+                      {PDA_CATEGORIES.map((category) => (<SelectGroup key={category}>
+                          <SelectLabel>{category}</SelectLabel>
+                          {PDA_LEGEND_CODES.filter((c) => c.category === category).map((item) => (<SelectItem key={item.code} value={item.code}>
+                              {item.code} — {item.label}
+                            </SelectItem>))}
+                        </SelectGroup>))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
                   <label htmlFor="tooth-status-select" className="text-xs font-medium text-muted-foreground">
-                    Status
+                    Chart Color Status
                   </label>
                   <Select value={statusDraft} onValueChange={(value) => setStatusDraft(value)}>
                     <SelectTrigger id="tooth-status-select" className="w-full">
@@ -200,13 +251,28 @@ export function ToothModal({ patientId, toothNumber, open, onOpenChange, }) {
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="space-y-1.5">
-                  <label htmlFor="tooth-notes-textarea" className="text-xs font-medium text-muted-foreground">
-                    Progress Notes
-                  </label>
-                  <Textarea id="tooth-notes-textarea" value={notesDraft} onChange={(e) => setNotesDraft(e.target.value)} placeholder="Add progress notes…" className="min-h-[60px]"/>
-                  <CharCount current={notesDraft.length}/>
+              </div>
+              <div className="space-y-1.5">
+                <span className="text-xs font-medium text-muted-foreground">
+                  Affected Surfaces (5-surface diagram)
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {TOOTH_SURFACES.map((surface) => {
+                      const active = surfacesDraft.includes(surface.code);
+                      return (<button key={surface.code} type="button" onClick={() => toggleSurface(surface.code)} title={surface.label} className={cn("rounded-md border px-2.5 py-1 text-xs font-medium transition-colors", active
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-border bg-background text-muted-foreground hover:bg-muted")}>
+                          {surface.code} · {surface.label.split(" / ")[0]}
+                        </button>);
+                  })}
                 </div>
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="tooth-notes-textarea" className="text-xs font-medium text-muted-foreground">
+                  Progress Notes
+                </label>
+                <Textarea id="tooth-notes-textarea" value={notesDraft} onChange={(e) => setNotesDraft(e.target.value)} placeholder="Add progress notes…" className="min-h-[60px]"/>
+                <CharCount current={notesDraft.length}/>
               </div>
               <Button size="sm" onClick={onSaveStatus} disabled={updateTooth.isPending}>
                 {updateTooth.isPending ? "Saving…" : "Save Status"}
@@ -226,6 +292,9 @@ export function ToothModal({ patientId, toothNumber, open, onOpenChange, }) {
                         <p className="mt-0.5 text-xs text-muted-foreground">
                           {formatDate(treatment.date)} • {treatment.dentistName}
                         </p>
+                        {treatment.medicines ? (<p className="mt-1 text-xs text-foreground">
+                            <span className="font-medium">Rx:</span> {treatment.medicines}
+                          </p>) : null}
                         {treatment.notes ? (<p className="mt-1 text-xs text-muted-foreground">
                             {treatment.notes}
                           </p>) : null}
@@ -262,6 +331,13 @@ export function ToothModal({ patientId, toothNumber, open, onOpenChange, }) {
                         <FormLabel>Procedure</FormLabel>
                         <FormControl>
                           <Input placeholder="e.g. Filling, Extraction, Root canal…" {...field}/>
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>)}/>
+                  <FormField control={addTreatmentForm.control} name="medicines" render={({ field }) => (<FormItem>
+                        <FormLabel>Medicines / Prescription (optional)</FormLabel>
+                        <FormControl>
+                          <Input placeholder="e.g. Amoxicillin 500mg TID x 7d, Mefenamic Acid PRN" {...field}/>
                         </FormControl>
                         <FormMessage />
                       </FormItem>)}/>

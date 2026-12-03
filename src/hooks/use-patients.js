@@ -55,10 +55,90 @@ export function useUpdatePatientNotes() {
         },
     });
 }
+export function useUpdatePatientExam() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: ({ id, data }) => apiClient.put(`/api/patients/${id}/exam`, data),
+        onSuccess: (patient) => {
+            queryClient.invalidateQueries({
+                queryKey: queryKeys.patientDetail(patient.id),
+            });
+        },
+    });
+}
+export function useUpdatePatientVitals() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: ({ id, data }) => apiClient.put(`/api/patients/${id}/vitals`, data),
+        onSuccess: (patient) => {
+            queryClient.invalidateQueries({
+                queryKey: queryKeys.patientDetail(patient.id),
+            });
+        },
+    });
+}
+export function useUpdatePatientIntake() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: ({ id, data }) => apiClient.put(`/api/patients/${id}/intake`, data),
+        onSuccess: (patient) => {
+            queryClient.invalidateQueries({ queryKey: ["my-profile"] });
+            queryClient.invalidateQueries({
+                queryKey: queryKeys.patientDetail(patient.id),
+            });
+            queryClient.invalidateQueries({ queryKey: ["patients"] });
+        },
+    });
+}
+export function useSavePatientConsent() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: ({ id, data }) => apiClient.put(`/api/patients/${id}/consent`, data),
+        onSuccess: (patient) => {
+            queryClient.invalidateQueries({ queryKey: ["my-profile"] });
+            queryClient.invalidateQueries({
+                queryKey: queryKeys.patientDetail(patient.id),
+            });
+        },
+    });
+}
+export function useCountersignConsent() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (id) => apiClient.put(`/api/patients/${id}/consent/countersign`, {}),
+        onSuccess: (patient) => {
+            queryClient.invalidateQueries({
+                queryKey: queryKeys.patientDetail(patient.id),
+            });
+        },
+    });
+}
+export function useSavePaperConsent() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: ({ id, data }) => apiClient.put(`/api/patients/${id}/consent/paper`, data),
+        onSuccess: (patient) => {
+            queryClient.invalidateQueries({
+                queryKey: queryKeys.patientDetail(patient.id),
+            });
+        },
+    });
+}
 export function useSavePatientXray() {
     const queryClient = useQueryClient();
     return useMutation({
         mutationFn: ({ id, data }) => apiClient.put(`/api/patients/${id}/xray`, data),
+        onSuccess: (patient) => {
+            queryClient.invalidateQueries({
+                queryKey: queryKeys.patientDetail(patient.id),
+            });
+        },
+    });
+}
+export function useSavePatientImage() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: ({ id, data }) => apiClient.put(`/api/patients/${id}/images`, data),
         onSuccess: (patient) => {
             queryClient.invalidateQueries({
                 queryKey: queryKeys.patientDetail(patient.id),

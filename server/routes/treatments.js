@@ -18,17 +18,28 @@ router.post('/', authenticate, requireRole(ROLES.DENTIST), withErrors(async (req
     return handleValidationError(res, parsed.error)
   }
 
-  const { patientId, toothNumber, procedure, notes, cost, followUpDate } = parsed.data
+  const { patientId, toothNumber, toothNumbers, scope, updateTeethStatus, procedure, medicines, notes, cost, followUpDate } = parsed.data
 
   const patient = await db.patient.findUnique({ where: { id: patientId } })
   if (!patient) return res.status(404).json({ error: 'Patient not found' })
+
+  const resolvedTeeth = Array.isArray(toothNumbers) && toothNumbers.length > 0
+    ? Array.from(new Set(toothNumbers))
+    : toothNumber != null
+      ? [toothNumber]
+      : []
+
+  const shouldTouchTeeth = resolvedTeeth.length > 0 && updateTeethStatus !== false
 
   const treatment = await db.$transaction(async (tx) => {
     const created = await tx.treatment.create({
       data: {
         patientId,
-        toothNumber,
+        toothNumber: resolvedTeeth.length > 0 ? resolvedTeeth[0] : null,
+        toothNumbers: resolvedTeeth.length > 0 ? resolvedTeeth : null,
+        scope: scope ?? null,
         procedure,
+        medicines: medicines ?? '',
         notes,
         cost,
         followUpDate: followUpDate ?? null,
@@ -39,23 +50,24 @@ router.post('/', authenticate, requireRole(ROLES.DENTIST), withErrors(async (req
       },
     })
 
-    // Full-mouth procedures (toothNumber null) do not touch the tooth chart.
-    if (toothNumber != null) {
-      await tx.tooth.upsert({
-        where: { patientId_toothNumber: { patientId, toothNumber } },
-        update: {
-          status: TOOTH_STATUSES.TREATED,
-          lastTreatment: procedure,
-          lastTreatmentDate: new Date(),
-        },
-        create: {
-          patientId,
-          toothNumber,
-          status: TOOTH_STATUSES.TREATED,
-          lastTreatment: procedure,
-          lastTreatmentDate: new Date(),
-        },
-      })
+    if (shouldTouchTeeth) {
+      for (const num of resolvedTeeth) {
+        await tx.tooth.upsert({
+          where: { patientId_toothNumber: { patientId, toothNumber: num } },
+          update: {
+            status: TOOTH_STATUSES.TREATED,
+            lastTreatment: procedure,
+            lastTreatmentDate: new Date(),
+          },
+          create: {
+            patientId,
+            toothNumber: num,
+            status: TOOTH_STATUSES.TREATED,
+            lastTreatment: procedure,
+            lastTreatmentDate: new Date(),
+          },
+        })
+      }
     }
 
     return created
@@ -72,9 +84,17 @@ router.get('/tooth/:patientId/:toothNumber', authenticate, requirePatientAccess(
     return res.json([])
   }
 
-  const treatments = await db.treatment.findMany({
-    where: { patientId, toothNumber: toothNum },
+  const allForPatient = await db.treatment.findMany({
+    where: { patientId },
     orderBy: { date: 'desc' },
+  })
+  const treatments = allForPatient.filter((t) => {
+    if (t.toothNumber === toothNum) return true
+    if (Array.isArray(t.toothNumbers)) return t.toothNumbers.includes(toothNum)
+    if (t.toothNumbers && typeof t.toothNumbers === 'object') {
+      return Object.values(t.toothNumbers).includes(toothNum)
+    }
+    return false
   })
 
   return res.json(treatments)

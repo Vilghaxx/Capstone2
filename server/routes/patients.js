@@ -1,7 +1,18 @@
 const { Router } = require('express')
 const { db, rtdb } = require('../db')
 const { authenticate, clearUserCache, requireRole, requirePatientAccess, withErrors } = require('../middleware')
-const { patientFormSchema, patientNotesSchema, patientXraySchema, handleValidationError } = require('../validate').default
+const {
+  patientFormSchema,
+  patientNotesSchema,
+  patientVitalsSchema,
+  patientIntakeDetailsSchema,
+  intraoralExamSchema,
+  informedConsentSchema,
+  paperConsentSchema,
+  patientXraySchema,
+  patientImageSchema,
+  handleValidationError,
+} = require('../validate').default
 const { PAGINATION_DEFAULTS, ROLES, PERMANENT_TEETH, TOOTH_STATUSES } = require('../constants')
 
 const router = Router()
@@ -13,12 +24,25 @@ function normalizeXrayList(raw, legacyUrl) {
   return []
 }
 
+const IMAGE_CATEGORY_CONFIG = {
+  xray: { rtdbNode: 'patientXrays', responseField: 'xrays', label: 'X-ray' },
+  'pre-op': { rtdbNode: 'patientPreOp', responseField: 'preOpImages', label: 'Pre-Op' },
+  'post-op': { rtdbNode: 'patientPostOp', responseField: 'postOpImages', label: 'Post-Op' },
+}
+
 async function readPatientXrays(patientId, legacyPatient) {
   const snap = await rtdb.ref(`patientXrays/${patientId}`).once('value')
   if (snap.exists()) {
     return normalizeXrayList(snap.val(), null)
   }
   return normalizeXrayList(legacyPatient?.xrays, legacyPatient?.xrayUrl)
+}
+
+async function readPatientImageList(patientId, category, legacyPatient) {
+  if (category === 'xray') return readPatientXrays(patientId, legacyPatient)
+  const { rtdbNode } = IMAGE_CATEGORY_CONFIG[category]
+  const snap = await rtdb.ref(`${rtdbNode}/${patientId}`).once('value')
+  return snap.exists() ? normalizeXrayList(snap.val(), null) : []
 }
 
 // GET /api/patients?search=&page=&limit=
@@ -108,18 +132,22 @@ router.post('/', authenticate, requireRole(ROLES.DENTIST, ROLES.ASSISTANT), with
 // GET /api/patients/:id
 router.get('/:id', authenticate, requirePatientAccess((req) => req.params.id), withErrors(async (req, res) => {
   const { id } = req.params
-  const [patient, xraySnap] = await Promise.all([
+  const [patient, xraySnap, preOpSnap, postOpSnap] = await Promise.all([
     db.patient.findUnique({ where: { id } }),
     rtdb.ref(`patientXrays/${id}`).once('value'),
+    rtdb.ref(`patientPreOp/${id}`).once('value'),
+    rtdb.ref(`patientPostOp/${id}`).once('value'),
   ])
   if (!patient) return res.status(404).json({ error: 'Patient not found' })
 
   const xrays = xraySnap.exists()
     ? normalizeXrayList(xraySnap.val(), null)
     : normalizeXrayList(patient.xrays, patient.xrayUrl)
+  const preOpImages = preOpSnap.exists() ? normalizeXrayList(preOpSnap.val(), null) : []
+  const postOpImages = postOpSnap.exists() ? normalizeXrayList(postOpSnap.val(), null) : []
 
   const { xrayUrl: _legacyUrl, ...rest } = patient
-  return res.json({ ...rest, xrays })
+  return res.json({ ...rest, xrays, preOpImages, postOpImages })
 }))
 
 // PUT /api/patients/:id
@@ -175,6 +203,172 @@ router.put('/:id/notes', authenticate, requireRole(ROLES.DENTIST, ROLES.ASSISTAN
     where: { id },
     data: {
       notes: parsed.data.notes ?? '',
+      updatedAt: new Date(),
+    },
+  })
+
+  return res.json(updated)
+}))
+
+// PUT /api/patients/:id/exam — dentist-only intraoral screening checklists
+router.put('/:id/exam', authenticate, requireRole(ROLES.DENTIST), withErrors(async (req, res) => {
+  const { id } = req.params
+  const existing = await db.patient.findUnique({ where: { id } })
+  if (!existing) return res.status(404).json({ error: 'Patient not found' })
+
+  const parsed = intraoralExamSchema.safeParse(req.body ?? {})
+  if (!parsed.success) return handleValidationError(res, parsed.error)
+
+  const updated = await db.patient.update({
+    where: { id },
+    data: {
+      intraoralExam: {
+        ...parsed.data,
+        updatedAt: new Date().toISOString(),
+        updatedBy: req.user.name,
+      },
+      updatedAt: new Date(),
+    },
+  })
+
+  return res.json(updated)
+}))
+
+// PUT /api/patients/:id/vitals — staff vitals & patient number
+router.put('/:id/vitals', authenticate, requireRole(ROLES.DENTIST, ROLES.ASSISTANT), withErrors(async (req, res) => {
+  const { id } = req.params
+  const existing = await db.patient.findUnique({ where: { id } })
+  if (!existing) return res.status(404).json({ error: 'Patient not found' })
+
+  const parsed = patientVitalsSchema.safeParse(req.body ?? {})
+  if (!parsed.success) return handleValidationError(res, parsed.error)
+
+  const { patientNo, ...vitals } = parsed.data
+  const updated = await db.patient.update({
+    where: { id },
+    data: {
+      patientNo: patientNo ?? '',
+      vitals: {
+        ...vitals,
+        updatedAt: new Date().toISOString(),
+        updatedBy: req.user.name,
+      },
+      updatedAt: new Date(),
+    },
+  })
+
+  return res.json(updated)
+}))
+
+// PUT /api/patients/:id/intake — demographics & medical/dental history (staff or patient self)
+router.put('/:id/intake', authenticate, requirePatientAccess((req) => req.params.id), withErrors(async (req, res) => {
+  const { id } = req.params
+  const existing = await db.patient.findUnique({ where: { id } })
+  if (!existing) return res.status(404).json({ error: 'Patient not found' })
+
+  const parsed = patientIntakeDetailsSchema.safeParse(req.body ?? {})
+  if (!parsed.success) return handleValidationError(res, parsed.error)
+
+  const { medicalHistory, ...demographics } = parsed.data
+  const updateData = {
+    ...demographics,
+    updatedAt: new Date(),
+  }
+  if (medicalHistory !== undefined) {
+    updateData.medicalHistory = {
+      ...medicalHistory,
+      updatedAt: new Date().toISOString(),
+    }
+    if (medicalHistory.hasAllergies && medicalHistory.allergyDetails) {
+      updateData.allergies = medicalHistory.allergyDetails.slice(0, 100)
+    }
+  }
+
+  const updated = await db.patient.update({
+    where: { id },
+    data: updateData,
+  })
+
+  return res.json(updated)
+}))
+
+// PUT /api/patients/:id/consent — patient-only digital informed consent signature
+router.put('/:id/consent', authenticate, requireRole(ROLES.PATIENT), withErrors(async (req, res) => {
+  const { id } = req.params
+  if (!req.user.patientRef || req.user.patientRef !== id) {
+    return res.status(403).json({ error: 'You can only sign your own informed consent' })
+  }
+
+  const existing = await db.patient.findUnique({ where: { id } })
+  if (!existing) return res.status(404).json({ error: 'Patient not found' })
+
+  const parsed = informedConsentSchema.safeParse(req.body ?? {})
+  if (!parsed.success) return handleValidationError(res, parsed.error)
+
+  const updated = await db.patient.update({
+    where: { id },
+    data: {
+      informedConsent: {
+        acknowledgedClauses: Array.from(new Set(parsed.data.acknowledgedClauses)),
+        signedBy: parsed.data.signedBy.trim(),
+        relationship: parsed.data.relationship || 'Patient',
+        signedAt: new Date().toISOString(),
+        signedByUserId: req.user.sub,
+      },
+      updatedAt: new Date(),
+    },
+  })
+
+  return res.json(updated)
+}))
+
+// PUT /api/patients/:id/consent/countersign — dentist countersigns after patient has signed
+router.put('/:id/consent/countersign', authenticate, requireRole(ROLES.DENTIST), withErrors(async (req, res) => {
+  const { id } = req.params
+  const existing = await db.patient.findUnique({ where: { id } })
+  if (!existing) return res.status(404).json({ error: 'Patient not found' })
+
+  if (!existing.informedConsent?.signedAt) {
+    return res.status(400).json({
+      error: 'The patient must digitally sign the informed consent before the dentist can countersign.',
+    })
+  }
+
+  const updated = await db.patient.update({
+    where: { id },
+    data: {
+      informedConsent: {
+        ...existing.informedConsent,
+        dentistCountersignedBy: req.user.name,
+        dentistCountersignedById: req.user.sub,
+        dentistCountersignedAt: new Date().toISOString(),
+      },
+      updatedAt: new Date(),
+    },
+  })
+
+  return res.json(updated)
+}))
+
+// PUT /api/patients/:id/consent/paper — staff records walk-in physical paper consent (distinct from digital signature)
+router.put('/:id/consent/paper', authenticate, requireRole(ROLES.DENTIST, ROLES.ASSISTANT), withErrors(async (req, res) => {
+  const { id } = req.params
+  const existing = await db.patient.findUnique({ where: { id } })
+  if (!existing) return res.status(404).json({ error: 'Patient not found' })
+
+  const parsed = paperConsentSchema.safeParse(req.body ?? {})
+  if (!parsed.success) return handleValidationError(res, parsed.error)
+
+  const updated = await db.patient.update({
+    where: { id },
+    data: {
+      paperConsent: {
+        onFile: parsed.data.onFile,
+        signedDate: parsed.data.signedDate ?? '',
+        notes: parsed.data.notes ?? '',
+        recordedBy: req.user.name,
+        recordedAt: new Date().toISOString(),
+      },
       updatedAt: new Date(),
     },
   })
@@ -254,6 +448,45 @@ router.put('/:id/xray', authenticate, requireRole(ROLES.DENTIST), withErrors(asy
   return res.json({ ...updated, xrays: edit.next })
 }))
 
+// PUT /api/patients/:id/images — Pre-Op, Post-Op, or X-ray attachments (max 10 per category)
+router.put('/:id/images', authenticate, requireRole(ROLES.DENTIST), withErrors(async (req, res) => {
+  const { id } = req.params
+
+  const existing = await db.patient.findUnique({ where: { id } })
+  if (!existing) return res.status(404).json({ error: 'Patient not found' })
+
+  const parsed = patientImageSchema.safeParse(req.body)
+  if (!parsed.success) return handleValidationError(res, parsed.error)
+
+  const { category, imageData, removeIndex, removeAll } = parsed.data
+  if (!imageData && removeIndex === undefined && !removeAll) {
+    return res.status(400).json({ error: 'Nothing to update' })
+  }
+
+  const config = IMAGE_CATEGORY_CONFIG[category]
+  const current = await readPatientImageList(id, category, existing)
+  const edit = applyXrayEdit(
+    { xrays: current },
+    { xrayData: imageData, removeXray: removeAll, removeXrayIndex: removeIndex }
+  )
+  if (edit.error) {
+    return res.status(400).json({ error: edit.error.replace(/X-ray/g, config.label) })
+  }
+
+  const updateFields = { updatedAt: new Date() }
+  if (category === 'xray') {
+    updateFields.xrays = null
+    updateFields.xrayUrl = null
+  }
+
+  const [updated] = await Promise.all([
+    db.patient.update({ where: { id }, data: updateFields }),
+    rtdb.ref(`${config.rtdbNode}/${id}`).set(edit.next.length ? edit.next : null),
+  ])
+
+  return res.json({ ...updated, [config.responseField]: edit.next })
+}))
+
 // DELETE /api/patients/:id
 router.delete('/:id', authenticate, requireRole(ROLES.DENTIST, ROLES.ASSISTANT), withErrors(async (req, res) => {
   const { id } = req.params
@@ -266,6 +499,8 @@ router.delete('/:id', authenticate, requireRole(ROLES.DENTIST, ROLES.ASSISTANT),
     db.treatment.deleteMany({ where: { patientId: id } }),
     db.appointment.deleteMany({ where: { patientId: id } }),
     rtdb.ref(`patientXrays/${id}`).remove(),
+    rtdb.ref(`patientPreOp/${id}`).remove(),
+    rtdb.ref(`patientPostOp/${id}`).remove(),
   ])
   const linkedUser = await db.user.findUnique({ where: { patientRef: id } })
   if (linkedUser) {

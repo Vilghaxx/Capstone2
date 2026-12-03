@@ -223,18 +223,39 @@ router.put('/profile', authenticate, withErrors(async (req, res) => {
   const existing = await db.patient.findUnique({ where: { id: req.user.patientRef } })
   if (!existing) return res.status(404).json({ error: 'Patient profile not found' })
 
+  const {
+    name,
+    phone,
+    email,
+    dateOfBirth,
+    address,
+    allergies,
+    specialCondition,
+    medicalHistory,
+    ...demographics
+  } = parsed.data
+
+  const updateData = {
+    name,
+    phone,
+    // Keep the account's verified email immutable on self-service profile edits.
+    email: existing.email || email,
+    dateOfBirth,
+    address: address ?? '',
+    allergies: allergies ?? '',
+    specialCondition: specialCondition ?? '',
+    ...demographics,
+  }
+  if (medicalHistory !== undefined) {
+    updateData.medicalHistory = {
+      ...medicalHistory,
+      updatedAt: new Date().toISOString(),
+    }
+  }
+
   const updated = await db.patient.update({
     where: { id: req.user.patientRef },
-    data: {
-      name: parsed.data.name,
-      phone: parsed.data.phone,
-      // Keep the account's verified email immutable on self-service profile edits.
-      email: existing.email || parsed.data.email,
-      dateOfBirth: parsed.data.dateOfBirth,
-      address: parsed.data.address ?? '',
-      allergies: parsed.data.allergies ?? '',
-      specialCondition: parsed.data.specialCondition ?? '',
-    },
+    data: updateData,
   })
 
   // Sync name on user record so sidebar reflects change

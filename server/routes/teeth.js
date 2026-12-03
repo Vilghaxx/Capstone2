@@ -1,7 +1,7 @@
 const { Router } = require('express')
-const { db } = require('../db')
+const { db, rtdb } = require('../db')
 const { authenticate, requireRole, requirePatientAccess, withErrors } = require('../middleware')
-const { toothUpdateSchema, handleValidationError } = require('../validate').default
+const { toothUpdateSchema, toothBulkUpdateSchema, handleValidationError } = require('../validate').default
 const { ROLES, isToothNumber } = require('../constants')
 const fs = require('fs')
 const path = require('path')
@@ -40,6 +40,64 @@ router.get('/:patientId/:toothNumber', authenticate, requirePatientAccess((req) 
   return res.json(tooth)
 }))
 
+// PUT /api/teeth/:patientId/bulk — dentist-only bulk arch/group status update
+router.put('/:patientId/bulk', authenticate, requireRole(ROLES.DENTIST), withErrors(async (req, res) => {
+  const { patientId } = req.params
+
+  const patient = await db.patient.findUnique({ where: { id: patientId } })
+  if (!patient) return res.status(404).json({ error: 'Patient not found' })
+
+  const parsed = toothBulkUpdateSchema.safeParse(req.body ?? {})
+  if (!parsed.success) return handleValidationError(res, parsed.error)
+
+  const { toothNumbers, status, conditionCode, notes } = parsed.data
+  const uniqueNumbers = Array.from(new Set(toothNumbers))
+
+  const existingTeeth = await db.tooth.findMany({ where: { patientId } })
+  const existingByNumber = new Map(existingTeeth.map((t) => [t.toothNumber, t]))
+
+  const nowIso = new Date().toISOString()
+  const updates = {}
+  const updatedRecords = []
+
+  for (const num of uniqueNumbers) {
+    const existing = existingByNumber.get(num)
+    if (existing) {
+      const next = {
+        ...existing,
+        status,
+        updatedAt: nowIso,
+      }
+      if (conditionCode !== undefined) next.conditionCode = conditionCode ?? null
+      if (notes !== undefined) next.notes = notes ?? null
+      updates[`teeth/${existing.id}`] = next
+      updatedRecords.push(next)
+    } else {
+      const newId = rtdb.ref('teeth').push().key
+      const created = {
+        id: newId,
+        patientId,
+        toothNumber: num,
+        status,
+        conditionCode: conditionCode ?? null,
+        notes: notes ?? null,
+        treatmentPlan: null,
+        xrayUrl: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      }
+      updates[`teeth/${newId}`] = created
+      updatedRecords.push(created)
+    }
+  }
+
+  if (Object.keys(updates).length > 0) {
+    await rtdb.ref().update(updates)
+  }
+
+  return res.json({ updatedCount: updatedRecords.length, teeth: updatedRecords })
+}))
+
 // PUT /api/teeth/:patientId/:toothNumber
 router.put('/:patientId/:toothNumber', authenticate, requireRole(ROLES.DENTIST), withErrors(async (req, res) => {
   const { patientId, toothNumber } = req.params
@@ -56,7 +114,7 @@ router.put('/:patientId/:toothNumber', authenticate, requireRole(ROLES.DENTIST),
   const parsed = toothUpdateSchema.safeParse(body)
   if (!parsed.success) return handleValidationError(res, parsed.error)
 
-  const { status, notes, treatmentPlan, xrayData, xrayFilename, removeXray } = parsed.data
+  const { status, conditionCode, surfaces, notes, treatmentPlan, xrayData, xrayFilename, removeXray } = parsed.data
 
   let xrayUrl
   if (xrayData) {
@@ -73,10 +131,16 @@ router.put('/:patientId/:toothNumber', authenticate, requireRole(ROLES.DENTIST),
     xrayUrl = `/xrays/${fname}`
   }
 
+  const normalizedSurfaces = surfaces !== undefined
+    ? Array.from(new Set(surfaces))
+    : undefined
+
   const updateData = {
     status,
     updatedAt: new Date(),
   }
+  if (conditionCode !== undefined) updateData.conditionCode = conditionCode ?? null
+  if (normalizedSurfaces !== undefined) updateData.surfaces = normalizedSurfaces.length ? normalizedSurfaces : null
   if (notes !== undefined) updateData.notes = notes ?? null
   if (treatmentPlan !== undefined) updateData.treatmentPlan = treatmentPlan ?? null
   if (removeXray) updateData.xrayUrl = null
@@ -89,6 +153,8 @@ router.put('/:patientId/:toothNumber', authenticate, requireRole(ROLES.DENTIST),
       patientId,
       toothNumber: toothNumberNum,
       status,
+      conditionCode: conditionCode ?? null,
+      surfaces: normalizedSurfaces && normalizedSurfaces.length ? normalizedSurfaces : null,
       notes: notes ?? null,
       treatmentPlan: treatmentPlan ?? null,
       xrayUrl: xrayUrl ?? null,

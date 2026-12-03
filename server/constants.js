@@ -40,6 +40,14 @@ function isToothNumber(toothNumber) {
   return ALL_TOOTH_NUMBERS.includes(toothNumber)
 }
 
+const PDA_CODES = [
+  'D', 'M', 'F', 'I', 'RF', 'MO', 'IM',
+  'J', 'A', 'A-B', 'P', 'IN', 'FX', 'RM',
+  'X', 'XO', '/', 'CM', 'SP',
+]
+
+const TOOTH_SURFACE_CODES = ['M', 'D', 'B', 'L', 'O']
+
 module.exports = {
   ROLES,
   TOOTH_STATUSES,
@@ -48,5 +56,7 @@ module.exports = {
   PERMANENT_TEETH,
   PRIMARY_TEETH,
   ALL_TOOTH_NUMBERS,
+  PDA_CODES,
+  TOOTH_SURFACE_CODES,
   isToothNumber,
 }

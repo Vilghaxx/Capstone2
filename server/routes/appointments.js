@@ -7,6 +7,58 @@ const { sendAppointmentScheduledEmail } = require('../mailer')
 
 const ACTIVE_SLOT_STATUSES = [APPOINTMENT_STATUSES.PENDING, APPOINTMENT_STATUSES.SCHEDULED]
 
+const REQUIRED_MEDICAL_HISTORY_KEYS = [
+  'goodHealth',
+  'underTreatment',
+  'seriousIllness',
+  'hospitalized',
+  'takingMedication',
+  'hasAllergies',
+  'consumesAlcohol',
+  'smokes',
+  'difficultExtraction',
+]
+
+function getMissingProfileRequirements(patient) {
+  const missing = []
+  if (!String(patient?.name || '').trim()) {
+    missing.push({ key: 'name', tab: 'basic', label: 'Full name' })
+  }
+  if (!String(patient?.phone || '').trim()) {
+    missing.push({ key: 'phone', tab: 'basic', label: 'Mobile phone number' })
+  }
+  if (!String(patient?.dateOfBirth || '').trim()) {
+    missing.push({ key: 'dateOfBirth', tab: 'basic', label: 'Date of birth' })
+  }
+  if (!String(patient?.address || '').trim()) {
+    missing.push({ key: 'address', tab: 'basic', label: 'Home address' })
+  }
+  if (!String(patient?.sex || '').trim()) {
+    missing.push({ key: 'sex', tab: 'history', label: 'Sex' })
+  }
+  if (
+    !String(patient?.emergencyContactName || '').trim() ||
+    !String(patient?.emergencyContactPhone || '').trim()
+  ) {
+    missing.push({ key: 'emergencyContact', tab: 'history', label: 'Emergency contact name and mobile number' })
+  }
+  const mh = patient?.medicalHistory ?? {}
+  const unanswered = REQUIRED_MEDICAL_HISTORY_KEYS.filter((k) => typeof mh[k] !== 'boolean')
+  if (unanswered.length > 0) {
+    missing.push({ key: 'medicalHistory', tab: 'history', label: 'Medical history screening (9 Yes/No questions)' })
+  }
+  const consent = patient?.informedConsent
+  const ack = Array.isArray(consent?.acknowledgedClauses)
+    ? consent.acknowledgedClauses
+    : consent?.acknowledgedClauses && typeof consent.acknowledgedClauses === 'object'
+      ? Object.values(consent.acknowledgedClauses)
+      : []
+  if (!consent?.signedAt || !consent?.signedBy || ack.length < 10) {
+    missing.push({ key: 'informedConsent', tab: 'consent', label: 'Signed Informed Consent' })
+  }
+  return missing
+}
+
 function dateToYmd(date) {
   const d = date instanceof Date ? date : new Date(date)
   if (Number.isNaN(d.getTime())) return ''
@@ -214,10 +266,14 @@ router.post('/', authenticate, requireRole(ROLES.DENTIST, ROLES.ASSISTANT, ROLES
   const patient = await db.patient.findUnique({ where: { id: patientId } })
   if (!patient) return res.status(404).json({ error: 'Patient not found' })
 
-  if (req.user.role === ROLES.PATIENT && !patient.phone) {
-    return res.status(400).json({
-      error: 'Please add a phone number to your profile before booking an appointment.',
-    })
+  if (req.user.role === ROLES.PATIENT) {
+    const missing = getMissingProfileRequirements(patient)
+    if (missing.length > 0) {
+      return res.status(400).json({
+        error: `Please complete your profile before booking: ${missing.map((m) => m.label).join(', ')}.`,
+        missingFields: missing,
+      })
+    }
   }
 
   const activeAppts = await db.appointment.findMany({

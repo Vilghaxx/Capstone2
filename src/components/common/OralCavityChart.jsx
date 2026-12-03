@@ -3,6 +3,7 @@ import { useMemo, useState, useEffect } from "react";
 import { TOOTH_PATHS } from "@/lib/tooth-paths";
 import { TOOTH_STATUS_COLORS, TOOTH_STATUS_META, } from "@/lib/format";
 import { toothName } from "@/lib/teeth";
+import { PDA_LEGEND_MAP, resolveToothPdaCode } from "@/lib/clinical-constants";
 import { MouthAnatomy } from "@/components/common/MouthAnatomy";
 import { ToothStatusLegend } from "@/components/common/ToothStatusLegend";
 /**
@@ -36,7 +37,8 @@ import { ToothStatusLegend } from "@/components/common/ToothStatusLegend";
  * ```
  */
 export function OralCavityChart({ teeth, onSelectTooth, selectedTooth, }) {
-    const [hoveredToothNumber, setHoveredToothNumber] = useState(null);
+    const [hoveredTooth, setHoveredTooth] = useState(null);
+    const hoveredToothNumber = hoveredTooth?.number ?? null;
     const [baseSvg, setBaseSvg] = useState("");
     // Fetch the base oral cavity SVG and extract its inner content for inline
     // rendering. This ensures CSS classes + gradients render correctly (unlike
@@ -111,12 +113,31 @@ export function OralCavityChart({ teeth, onSelectTooth, selectedTooth, }) {
                         e.preventDefault();
                         onSelectTooth(toothNumber);
                     }
-                }} onMouseEnter={() => setHoveredToothNumber(toothNumber)} onMouseLeave={() => setHoveredToothNumber(null)} role="button" tabIndex={0} aria-label={`Tooth ${toothNumber}, ${toothName(toothNumber)}, ${statusDisplayInfo.label}`}>
-                        <title>{`Tooth ${toothNumber} — ${toothName(toothNumber)} · ${statusDisplayInfo.label}`}</title>
+                }} onMouseEnter={(e) => {
+                    const box = e.currentTarget.getBBox();
+                    setHoveredTooth({
+                        number: toothNumber,
+                        cx: box.x + box.width / 2,
+                        cy: box.y + box.height / 2,
+                    });
+                }} onMouseLeave={() => setHoveredTooth(null)} role="button" tabIndex={0} aria-label={`Tooth ${toothNumber}, ${toothName(toothNumber)}, ${statusDisplayInfo.label}`}>
+                        <title>{`Tooth ${toothNumber} [${resolveToothPdaCode(tooth)}] — ${toothName(toothNumber)} · ${statusDisplayInfo.label}`}</title>
                       </path>
                     </g>);
         })}
             </g>
+
+            {/* Hover PDA letter overlay directly on the hovered tooth */}
+            {hoveredTooth != null && (() => {
+            const hoveredRec = teethByToothNumber.get(hoveredTooth.number);
+            const code = resolveToothPdaCode(hoveredRec);
+            return (<g pointerEvents="none">
+                  <rect x={hoveredTooth.cx - 11} y={hoveredTooth.cy - 8} width={22} height={16} rx={4} fill="#0f172a" fillOpacity={0.88} stroke="#ffffff" strokeWidth={0.9}/>
+                  <text x={hoveredTooth.cx} y={hoveredTooth.cy + 0.5} textAnchor="middle" dominantBaseline="central" fill="#ffffff" fontSize={code.length > 2 ? 8 : 9.5} fontWeight="700" fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace">
+                    {code}
+                  </text>
+                </g>);
+        })()}
 
             {/* Quadrant divider (subtle vertical midline) */}
             <line x1={200} y1={20} x2={200} y2={380} stroke="#ffffff" strokeWidth={0.5} strokeDasharray="3 3" opacity={0.2}/>
@@ -141,19 +162,33 @@ function ToothTooltip({ toothNumber, toothRecord }) {
     const status = (_a = toothRecord === null || toothRecord === void 0 ? void 0 : toothRecord.status) !== null && _a !== void 0 ? _a : "healthy";
     const statusDisplayInfo = TOOTH_STATUS_META[status];
     const statusColors = TOOTH_STATUS_COLORS[status];
+    const pdaCode = resolveToothPdaCode(toothRecord);
+    const pdaInfo = PDA_LEGEND_MAP[pdaCode] ?? null;
+    const surfaces = Array.isArray(toothRecord?.surfaces)
+        ? toothRecord.surfaces
+        : toothRecord?.surfaces && typeof toothRecord.surfaces === "object"
+            ? Object.values(toothRecord.surfaces)
+            : [];
     return (<div className="pointer-events-none absolute left-1/2 top-2 z-10 -translate-x-1/2 rounded-lg border border-border bg-popover/95 px-3 py-2 text-center shadow-lg backdrop-blur">
-      <div className="flex items-center gap-2">
+      <div className="flex items-center justify-center gap-2">
         <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: statusColors.fill }}/>
         <span className="text-sm font-semibold">Tooth {toothNumber}</span>
+        <span className="rounded bg-primary px-1.5 py-0.5 font-mono text-xs font-bold text-primary-foreground" title={pdaInfo?.label ?? pdaCode}>
+          {pdaCode}
+        </span>
+        {surfaces.length > 0 && (<span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-semibold text-foreground">
+            {surfaces.join("")}
+          </span>)}
       </div>
       <p className="text-[11px] text-muted-foreground">{toothName(toothNumber)}</p>
       <p className="text-xs text-muted-foreground">
         {statusDisplayInfo.label}
+        {pdaInfo ? ` · ${pdaInfo.label}` : ""}
       </p>
-      {(toothRecord === null || toothRecord === void 0 ? void 0 : toothRecord.lastTreatment) && (<p className="mt-0.5 max-w-[180px] truncate text-[11px] text-muted-foreground/80">
+      {(toothRecord === null || toothRecord === void 0 ? void 0 : toothRecord.lastTreatment) && (<p className="mt-0.5 max-w-[200px] truncate text-[11px] text-muted-foreground/80">
           {toothRecord.lastTreatment}
         </p>)}
-      {(toothRecord === null || toothRecord === void 0 ? void 0 : toothRecord.notes) && (<p className="mt-0.5 max-w-[180px] truncate text-[11px] italic text-muted-foreground/60">
+      {(toothRecord === null || toothRecord === void 0 ? void 0 : toothRecord.notes) && (<p className="mt-0.5 max-w-[200px] truncate text-[11px] italic text-muted-foreground/60">
           {toothRecord.notes}
         </p>)}
     </div>);

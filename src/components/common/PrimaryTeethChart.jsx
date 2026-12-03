@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { PRIMARY_TOOTH_PATHS } from "@/lib/primary-tooth-paths";
 import { TOOTH_STATUS_COLORS, TOOTH_STATUS_META } from "@/lib/format";
 import { toothName } from "@/lib/teeth";
+import { PDA_LEGEND_MAP, resolveToothPdaCode } from "@/lib/clinical-constants";
 import { ToothStatusLegend } from "@/components/common/ToothStatusLegend";
 const ALL_PRIMARY_TEETH = Object.keys(PRIMARY_TOOTH_PATHS).map(Number);
 const UPPER_TEETH = ALL_PRIMARY_TEETH.filter((code) => code < 70);
@@ -27,6 +28,7 @@ const LOWER_VIEW_BOX = "0 99.449 118.592 100";
 export function PrimaryTeethChart({ teeth, onSelectTooth, selectedTooth }) {
     const [baseSvg, setBaseSvg] = useState("");
     const [activeTooth, setActiveTooth] = useState(null);
+    const activeToothCode = activeTooth?.code ?? null;
     useEffect(() => {
         let cancelled = false;
         fetch("/charts/primary-teeth-base.svg")
@@ -43,10 +45,16 @@ export function PrimaryTeethChart({ teeth, onSelectTooth, selectedTooth }) {
         };
     }, []);
     const teethByNumber = new Map(teeth.map((tooth) => [tooth.toothNumber, tooth]));
-    const readoutTooth = activeTooth ?? selectedTooth;
-    const readoutStatus = readoutTooth != null
-        ? teethByNumber.get(readoutTooth)?.status ?? "healthy"
-        : "healthy";
+    const readoutTooth = activeToothCode ?? selectedTooth;
+    const readoutRecord = readoutTooth != null ? teethByNumber.get(readoutTooth) : null;
+    const readoutStatus = readoutRecord?.status ?? "healthy";
+    const readoutCode = readoutTooth != null ? resolveToothPdaCode(readoutRecord) : null;
+    const readoutPdaInfo = readoutCode ? PDA_LEGEND_MAP[readoutCode] : null;
+    const readoutSurfaces = Array.isArray(readoutRecord?.surfaces)
+        ? readoutRecord.surfaces
+        : readoutRecord?.surfaces && typeof readoutRecord.surfaces === "object"
+            ? Object.values(readoutRecord.surfaces)
+            : [];
     return (<div className="space-y-4">
       <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
         <span className="flex items-center gap-1">
@@ -65,11 +73,21 @@ export function PrimaryTeethChart({ teeth, onSelectTooth, selectedTooth }) {
           <ArchPanel label="Upper" codes={UPPER_TEETH} viewBox={UPPER_VIEW_BOX} baseSvg={baseSvg} teethByNumber={teethByNumber} activeTooth={activeTooth} selectedTooth={selectedTooth} onActivateTooth={setActiveTooth} onSelectTooth={onSelectTooth}/>
           <ArchPanel label="Lower" codes={LOWER_TEETH} viewBox={LOWER_VIEW_BOX} baseSvg={baseSvg} teethByNumber={teethByNumber} activeTooth={activeTooth} selectedTooth={selectedTooth} onActivateTooth={setActiveTooth} onSelectTooth={onSelectTooth}/>
         </div>
-        <p className="mt-2 min-h-4 text-center text-xs text-muted-foreground" aria-live="polite">
+        <p className="mt-2 flex min-h-5 flex-wrap items-center justify-center gap-1.5 text-center text-xs text-muted-foreground" aria-live="polite">
           {readoutTooth != null && (<>
-              Tooth <span className="font-semibold text-foreground">{readoutTooth}</span>
-              {" — "}{toothName(readoutTooth)}
-              {" · "}{(TOOTH_STATUS_META[readoutStatus] ?? TOOTH_STATUS_META.healthy).label}
+              <span>
+                Tooth <span className="font-semibold text-foreground">{readoutTooth}</span>
+              </span>
+              {readoutCode && (<span className="rounded bg-primary px-1.5 py-0.5 font-mono text-[11px] font-bold text-primary-foreground" title={readoutPdaInfo?.label ?? readoutCode}>
+                  {readoutCode}
+                </span>)}
+              {readoutSurfaces.length > 0 && (<span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-semibold text-foreground">
+                  {readoutSurfaces.join("")}
+                </span>)}
+              <span>
+                — {toothName(readoutTooth)} · {(TOOTH_STATUS_META[readoutStatus] ?? TOOTH_STATUS_META.healthy).label}
+                {readoutPdaInfo ? ` (${readoutPdaInfo.label})` : ""}
+              </span>
             </>)}
         </p>
       </div>
@@ -83,13 +101,21 @@ export function PrimaryTeethChart({ teeth, onSelectTooth, selectedTooth }) {
     </div>);
 }
 function ArchPanel({ label, codes, viewBox, baseSvg, teethByNumber, activeTooth, selectedTooth, onActivateTooth, onSelectTooth }) {
+    const activeInPanel = activeTooth && codes.includes(activeTooth.code) ? activeTooth : null;
+    const activePdaCode = activeInPanel ? resolveToothPdaCode(teethByNumber.get(activeInPanel.code)) : null;
     return (<div className="min-w-0">
       <p className="mb-1 text-center text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
         {label}
       </p>
       <svg viewBox={viewBox} role="group" aria-label={`${label} primary teeth`} className="block h-auto w-full">
         {baseSvg && (<g dangerouslySetInnerHTML={{ __html: baseSvg }}/>)}
-        {codes.map((code) => (<ToothPath key={code} code={code} pathData={PRIMARY_TOOTH_PATHS[code]} toothRecord={teethByNumber.get(code)} selected={selectedTooth === code} active={activeTooth === code} onActivate={onActivateTooth} onSelect={onSelectTooth}/>))}
+        {codes.map((code) => (<ToothPath key={code} code={code} pathData={PRIMARY_TOOTH_PATHS[code]} toothRecord={teethByNumber.get(code)} selected={selectedTooth === code} active={activeTooth?.code === code} onActivate={onActivateTooth} onSelect={onSelectTooth}/>))}
+        {activeInPanel && activePdaCode && (<g pointerEvents="none">
+            <rect x={activeInPanel.cx - 6.5} y={activeInPanel.cy - 4.5} width={13} height={9} rx={2} fill="#0f172a" fillOpacity={0.9} stroke="#ffffff" strokeWidth={0.5}/>
+            <text x={activeInPanel.cx} y={activeInPanel.cy + 0.3} textAnchor="middle" dominantBaseline="central" fill="#ffffff" fontSize={activePdaCode.length > 2 ? 4.2 : 5.2} fontWeight="700" fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace">
+              {activePdaCode}
+            </text>
+          </g>)}
       </svg>
     </div>);
 }
@@ -98,15 +124,20 @@ function ToothPath({ code, pathData, toothRecord, selected, active, onActivate, 
     const colors = TOOTH_STATUS_COLORS[status] ?? TOOTH_STATUS_COLORS.healthy;
     const meta = TOOTH_STATUS_META[status] ?? TOOTH_STATUS_META.healthy;
     const name = toothName(code);
+    const pdaCode = resolveToothPdaCode(toothRecord);
     const highlighted = selected || active;
+    function activateFromEvent(e) {
+        const box = e.currentTarget.getBBox();
+        onActivate({ code, cx: box.x + box.width / 2, cy: box.y + box.height / 2 });
+    }
     return (<g>
       <path d={pathData} fill={colors.fill} style={{ mixBlendMode: "multiply" }} className="cursor-pointer focus-visible:outline-none" onClick={() => onSelect(code)} onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
                 onSelect(code);
             }
-        }} onMouseEnter={() => onActivate(code)} onMouseLeave={() => onActivate(null)} onFocus={() => onActivate(code)} onBlur={() => onActivate(null)} role="button" tabIndex={0} aria-pressed={selected} aria-label={`Tooth ${code}, ${name}, ${meta.label}`}>
-        <title>{`Tooth ${code} — ${name} · ${meta.label}`}</title>
+        }} onMouseEnter={activateFromEvent} onMouseLeave={() => onActivate(null)} onFocus={activateFromEvent} onBlur={() => onActivate(null)} role="button" tabIndex={0} aria-pressed={selected} aria-label={`Tooth ${code} [${pdaCode}], ${name}, ${meta.label}`}>
+        <title>{`Tooth ${code} [${pdaCode}] — ${name} · ${meta.label}`}</title>
       </path>
       {highlighted && (<g pointerEvents="none">
           <path d={pathData} fill="none" stroke="#ffffff" strokeWidth={selected ? 3.2 : 2.2} strokeLinejoin="round" opacity={0.9}/>

@@ -42,6 +42,46 @@ const COLOR_STYLES = {
  * Motion-enabled table row used for a subtle staggered fade-in when the
  * billing list mounts. Keeps the shadcn TableRow styling intact.
  */
+const SCOPE_LABELS = {
+    "full-mouth": "Full mouth",
+    "upper-permanent": "Upper Permanent",
+    "lower-permanent": "Lower Permanent",
+    "upper-primary": "Upper Primary",
+    "lower-primary": "Lower Primary",
+};
+function formatBillingTeeth(record) {
+    const rawList = Array.isArray(record.toothNumbers)
+        ? record.toothNumbers
+        : record.toothNumbers && typeof record.toothNumbers === "object"
+            ? Object.values(record.toothNumbers).filter((v) => v != null)
+            : [];
+    if (record.scope && SCOPE_LABELS[record.scope]) {
+        const label = SCOPE_LABELS[record.scope];
+        return {
+            label,
+            title: rawList.length > 0 ? `${label} (${rawList.join(", ")})` : label,
+        };
+    }
+    if (rawList.length > 3) {
+        return {
+            label: `${rawList.slice(0, 3).join(", ")} +${rawList.length - 3}`,
+            title: `Teeth: ${rawList.join(", ")}`,
+        };
+    }
+    if (rawList.length > 0) {
+        return {
+            label: rawList.join(", "),
+            title: rawList.length === 1 ? toothName(rawList[0]) : `Teeth: ${rawList.join(", ")}`,
+        };
+    }
+    if (record.toothNumber != null) {
+        return {
+            label: String(record.toothNumber),
+            title: toothName(record.toothNumber),
+        };
+    }
+    return { label: "Full mouth", title: "All teeth" };
+}
 const MotionTableRow = motion.create(TableRow);
 export default function BillingView() {
     var _a, _b, _c, _d, _e;
@@ -145,7 +185,7 @@ export default function BillingView() {
             value: summary ? String(summary.treatmentCount) : "—",
         },
     ];
-    return (<div className="mx-auto max-w-7xl 2xl:max-w-[1400px] space-y-6 p-4 sm:p-6">
+    return (<div className="mx-auto w-full max-w-7xl space-y-6 2xl:max-w-[1400px]">
       {/* Header */}
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Billing</h1>
@@ -226,46 +266,56 @@ export default function BillingView() {
             {records.length} record{records.length === 1 ? "" : "s"}
           </CardDescription>
         </CardHeader>
-        <CardContent>
-          {billingQuery.isLoading ? (<LoadingSpinner text="Loading billing records…"/>) : billingQuery.isError ? (<EmptyState title="Could not load billing records" message="Something went wrong while fetching billing data. Please try again later."/>) : records.length === 0 ? (<EmptyState title="No billing records" message="Treatments will appear here once they are created."/>) : (<div className="overflow-x-auto text-xs xs:text-sm">
-              <Table className="min-w-[640px]">
+        <CardContent className="px-4 sm:px-6">
+          {billingQuery.isLoading ? (<LoadingSpinner text="Loading billing records…"/>) : billingQuery.isError ? (<EmptyState title="Could not load billing records" message="Something went wrong while fetching billing data. Please try again later."/>) : records.length === 0 ? (<EmptyState title="No billing records" message="Treatments will appear here once they are created."/>) : (<Table className="text-xs xs:text-sm">
                 <TableHeader>
                   <TableRow>
                     <TableHead>Patient</TableHead>
                     <TableHead>Tooth</TableHead>
                     <TableHead>Procedure</TableHead>
                     <TableHead>Date</TableHead>
-                    <TableHead>Dentist</TableHead>
+                    <TableHead className="hidden 2xl:table-cell">Dentist</TableHead>
                     <TableHead className="text-right">Cost</TableHead>
                     <TableHead>Status</TableHead>
-                    <TableHead className="text-right">Action</TableHead>
+                    <TableHead className="w-[1%] text-right pr-3">Action</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {records.map((r, index) => {
                 var _a, _b, _c, _d, _e;
+                const teethDisplay = formatBillingTeeth(r);
+                const dentistName = (_c = r.dentistName) !== null && _c !== void 0 ? _c : "—";
                 return (<MotionTableRow key={r.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{
                         duration: 0.2,
                         delay: Math.min(index * 0.02, 0.3),
                     }}>
-                      <TableCell className="font-medium">
+                      <TableCell className="max-w-[160px] whitespace-normal break-words font-medium">
                         {(_b = (_a = r.patientName) !== null && _a !== void 0 ? _a : patientsMap.get(r.patientId)) !== null && _b !== void 0 ? _b : "—"}
                       </TableCell>
-                      <TableCell title={r.toothNumber ? toothName(r.toothNumber) : "All teeth"}>{r.toothNumber ?? "Full mouth"}</TableCell>
-                      <TableCell>{r.procedure}</TableCell>
-                      <TableCell className="text-muted-foreground">
+                      <TableCell>
+                        <Badge variant="outline" className="font-normal whitespace-nowrap" title={teethDisplay.title}>
+                          {teethDisplay.label}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="max-w-[220px] whitespace-normal break-words">
+                        <div>{r.procedure}</div>
+                        <div className="mt-0.5 text-xs text-muted-foreground 2xl:hidden">
+                          {dentistName}
+                        </div>
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-muted-foreground">
                         {formatDate(r.date)}
                       </TableCell>
-                      <TableCell className="text-muted-foreground">
-                        {(_c = r.dentistName) !== null && _c !== void 0 ? _c : "—"}
+                      <TableCell className="hidden max-w-[170px] whitespace-normal break-words text-muted-foreground 2xl:table-cell">
+                        {dentistName}
                       </TableCell>
-                      <TableCell className="text-right font-medium">
+                      <TableCell className="whitespace-nowrap text-right font-medium">
                         <div>{formatCurrency(r.cost)}</div>
                         {!r.paid && (r.paidAmount ?? 0) > 0 && (<div className="text-xs text-muted-foreground">
                             Bal: {formatCurrency(remainingBalance(r))}
                           </div>)}
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="whitespace-nowrap">
                         {r.paid ? (<Badge className="bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300">
                             Paid
                           </Badge>) : (r.paidAmount ?? 0) > 0 ? (<Badge className="bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-300">
@@ -274,7 +324,7 @@ export default function BillingView() {
                             Unpaid
                           </Badge>)}
                       </TableCell>
-                      <TableCell className="text-right">
+                      <TableCell className="w-[1%] whitespace-nowrap pr-3 text-right">
                         {r.paid ? (<div className="flex flex-col text-xs">
                             <span>
                               {(_e = PAYMENT_METHOD_META[(_d = r.paymentMethod) !== null && _d !== void 0 ? _d : ""]) !== null && _e !== void 0 ? _e : "Paid"}
@@ -282,16 +332,15 @@ export default function BillingView() {
                             {r.paidAt && (<span className="text-muted-foreground">
                                 {formatDate(r.paidAt)}
                               </span>)}
-                          </div>) : (<Button size="sm" variant="outline" onClick={() => openPaymentModal(r)}>
-                            <Receipt className="h-3.5 w-3.5"/>
-                            Record Payment
+                          </div>) : (<Button size="sm" variant="outline" className="shrink-0 whitespace-nowrap" title="Record payment" onClick={() => openPaymentModal(r)}>
+                            <Receipt className="h-3.5 w-3.5 shrink-0"/>
+                            <span>Record<span className="hidden xl:inline"> Payment</span></span>
                           </Button>)}
                       </TableCell>
                     </MotionTableRow>);
             })}
                 </TableBody>
-              </Table>
-            </div>)}
+              </Table>)}
         </CardContent>
       </Card>
 
@@ -308,32 +357,35 @@ export default function BillingView() {
             </DialogDescription>
           </DialogHeader>
 
-          {selected && (<div className="rounded-lg border bg-muted/30 p-3 text-sm">
-              <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">Patient</span>
-                <span className="font-medium">
+          {selected && (() => {
+            const selectedTeeth = formatBillingTeeth(selected);
+            return (<div className="rounded-lg border bg-muted/30 p-3 text-sm">
+              <div className="flex items-start justify-between gap-4">
+                <span className="shrink-0 text-muted-foreground">Patient</span>
+                <span className="text-right font-medium break-words">
                   {(_e = (_d = selected.patientName) !== null && _d !== void 0 ? _d : patientsMap.get(selected.patientId)) !== null && _e !== void 0 ? _e : "—"}
                 </span>
               </div>
-              <div className="mt-1 flex items-center justify-between">
-                <span className="text-muted-foreground">Procedure</span>
-                <span className="font-medium">{selected.procedure}</span>
+              <div className="mt-1 flex items-start justify-between gap-4">
+                <span className="shrink-0 text-muted-foreground">Procedure</span>
+                <span className="text-right font-medium break-words">{selected.procedure}</span>
               </div>
-              <div className="mt-1 flex items-center justify-between">
-                <span className="text-muted-foreground">Tooth</span>
-                <span className="font-medium" title={selected.toothNumber ? toothName(selected.toothNumber) : "All teeth"}>{selected.toothNumber ?? "Full mouth"}</span>
+              <div className="mt-1 flex items-start justify-between gap-4">
+                <span className="shrink-0 text-muted-foreground">Tooth</span>
+                <span className="text-right font-medium" title={selectedTeeth.title}>{selectedTeeth.label}</span>
               </div>
-              <div className="mt-1 flex items-center justify-between">
-                <span className="text-muted-foreground">Amount due</span>
+              <div className="mt-1 flex items-center justify-between gap-4">
+                <span className="shrink-0 text-muted-foreground">Amount due</span>
                 <span className="font-semibold text-blue-600 dark:text-blue-400">
                   {formatCurrency(remainingBalance(selected))}
                 </span>
               </div>
-              {(selected.paidAmount ?? 0) > 0 && (<div className="mt-1 flex items-center justify-between text-xs text-muted-foreground">
+              {(selected.paidAmount ?? 0) > 0 && (<div className="mt-1 flex items-center justify-between gap-4 text-xs text-muted-foreground">
                   <span>Paid so far</span>
                   <span>{formatCurrency(selected.paidAmount)} of {formatCurrency(selected.cost)}</span>
                 </div>)}
-            </div>)}
+            </div>);
+        })()}
 
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
             <div className="space-y-1.5">

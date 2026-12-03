@@ -1,10 +1,11 @@
 "use client";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Calendar as CalendarIcon, Info, Loader2, Plus } from "lucide-react";
+import { Calendar as CalendarIcon, CheckCircle2, Circle, Info, Loader2, Plus } from "lucide-react";
 import { useAuth } from "@/lib/auth-store";
 import { useNav } from "@/lib/nav";
 import { APPOINTMENT_TIME_SLOTS, APPOINTMENT_TYPES, APPOINTMENT_TYPE_META, } from "@/lib/format";
+import { getMissingProfileRequirements } from "@/lib/clinical-constants";
 import { useCreateAppointment, useMyProfile, useSchedule } from "@/hooks";
 import { formatYearMonthDayForDisplay, formatDateToLocalYearMonthDay } from "@/lib/date-utils";
 import { Button } from "@/components/ui/button";
@@ -161,24 +162,56 @@ export default function PatientBookView() {
         <Skeleton className="h-72 w-full rounded-xl"/>
       </div>);
     }
-    // Guard: phone required
-    if ((profile === null || profile === void 0 ? void 0 : profile.patient) && !profile.patient.phone) {
+    // Guard: important profile, medical history, and consent info required before booking
+    const missingRequirements = profile?.patient
+        ? getMissingProfileRequirements(profile.patient)
+        : [];
+    if (profile?.patient && missingRequirements.length > 0) {
+        const firstTab = missingRequirements[0].tab;
+        const tabSections = [
+            { tab: "basic", title: "1. Basic Info", items: missingRequirements.filter((m) => m.tab === "basic") },
+            { tab: "history", title: "2. Dental & Medical History", items: missingRequirements.filter((m) => m.tab === "history") },
+            { tab: "consent", title: "3. Informed Consent", items: missingRequirements.filter((m) => m.tab === "consent") },
+        ];
         return (<div className="mx-auto max-w-2xl px-4 py-10">
         <Card className="border-amber-200 bg-amber-50/60 dark:border-amber-900/50 dark:bg-amber-950/30">
-          <CardContent className="flex flex-col items-center gap-4 px-6 py-12 text-center">
-            <div className="flex h-16 w-16 items-center justify-center rounded-full bg-amber-100 text-amber-600 dark:bg-amber-900/60 dark:text-amber-300">
-              <Info className="h-9 w-9" aria-hidden="true"/>
+          <CardContent className="flex flex-col items-center gap-5 px-6 py-10 text-center">
+            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-amber-100 text-amber-600 dark:bg-amber-900/60 dark:text-amber-300">
+              <Info className="h-8 w-8" aria-hidden="true"/>
             </div>
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <h2 className="text-xl font-semibold text-amber-900 dark:text-amber-100">
-                Complete your profile
+                Complete your profile before booking
               </h2>
               <p className="mx-auto max-w-md text-sm text-amber-800/80 dark:text-amber-200/80">
-                Please add a phone number to your profile before booking an
-                appointment.
+                To keep your dental care safe and accurate, please fill out the required
+                information in My Profile first.
               </p>
             </div>
-            <Button type="button" onClick={() => navigate("my-profile")} className="bg-amber-600 text-white hover:bg-amber-700">
+
+            <div className="w-full space-y-2 text-left">
+              {tabSections.map((section) => {
+                const done = section.items.length === 0;
+                return (<div key={section.tab} className="flex flex-col gap-2 rounded-lg border border-amber-200/80 bg-background/90 p-3 sm:flex-row sm:items-center sm:justify-between dark:border-amber-900/50">
+                    <div className="space-y-1">
+                      <p className="flex items-center gap-2 text-sm font-semibold">
+                        {done ? (<CheckCircle2 className="h-4 w-4 text-green-600"/>) : (<Circle className="h-4 w-4 text-amber-600"/>)}
+                        {section.title}
+                      </p>
+                      {done ? (<p className="pl-6 text-xs text-green-700 dark:text-green-400">
+                          Completed
+                        </p>) : (<ul className="list-disc pl-10 text-xs text-muted-foreground space-y-0.5">
+                          {section.items.map((item) => (<li key={item.key}>{item.label}</li>))}
+                        </ul>)}
+                    </div>
+                    {!done && (<Button type="button" size="sm" variant="outline" onClick={() => navigate("my-profile", { tab: section.tab })} className="shrink-0">
+                        Fill Out
+                      </Button>)}
+                  </div>);
+            })}
+            </div>
+
+            <Button type="button" onClick={() => navigate("my-profile", { tab: firstTab })} className="bg-amber-600 text-white hover:bg-amber-700">
               Go to My Profile
             </Button>
           </CardContent>

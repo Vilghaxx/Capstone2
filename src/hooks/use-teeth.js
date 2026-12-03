@@ -20,3 +20,14 @@ export function useUpdateTooth() {
         },
     });
 }
+export function useBulkUpdateTeeth() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: ({ patientId, data }) => apiClient.put(`/api/teeth/${patientId}/bulk`, data),
+        onSuccess: (_result, mutationVariables) => {
+            queryClient.invalidateQueries({
+                queryKey: queryKeys.teeth(mutationVariables.patientId),
+            });
+        },
+    });
+}
