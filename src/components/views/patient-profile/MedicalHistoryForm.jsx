@@ -119,10 +119,8 @@ function YesNoField({ label, value, onChange, detailValue, onDetailChange, detai
 export function MedicalHistoryForm({ patient, canEdit = true }) {
     const updateIntake = useUpdatePatientIntake();
     const serverSig = JSON.stringify({
-        nickname: patient.nickname ?? "",
-        sex: patient.sex ?? "",
-        emergencyContactName: patient.emergencyContactName ?? "",
-        medicalHistory: patient.medicalHistory ?? null,
+        id: patient.id ?? "",
+        ...initIntake(patient),
     });
     const [syncedSig, setSyncedSig] = useState(serverSig);
     const [draft, setDraft] = useState(() => initIntake(patient));

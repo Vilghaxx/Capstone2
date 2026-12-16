@@ -1,24 +1,16 @@
 import { APPOINTMENT_TYPE_META } from "@/lib/format";
+import { formatAppointmentDateToYearMonthDay, formatDateToLocalYearMonthDay } from "@/lib/date-utils";
 /* ------------------------------------------------------------------ */
 /* Shared dashboard helpers                                            */
 /* ------------------------------------------------------------------ */
 /** Appointment statuses that count as "active" (still in the pipeline). */
 export const ACTIVE_STATUSES = new Set(["pending", "scheduled"]);
-/** Start of today (local time) for "is upcoming" comparisons. */
-function startOfToday() {
-    const d = new Date();
-    d.setHours(0, 0, 0, 0);
-    return d;
-}
-/** Whether the given date string falls on the current calendar day. */
+/** Whether the given stored appointment date (UTC midnight) falls on today's calendar day. */
 export function isToday(dateStr) {
-    const d = new Date(dateStr);
-    if (isNaN(d.getTime()))
+    const apptYmd = formatAppointmentDateToYearMonthDay(dateStr);
+    if (!apptYmd)
         return false;
-    const now = new Date();
-    return (d.getFullYear() === now.getFullYear() &&
-        d.getMonth() === now.getMonth() &&
-        d.getDate() === now.getDate());
+    return apptYmd === formatDateToLocalYearMonthDay(new Date());
 }
 /** Capitalize a type key's display label (uses meta map when known). */
 export function appointmentTypeLabel(type) {
@@ -33,11 +25,15 @@ export function appointmentTypeLabel(type) {
 export function getUpcomingAppointments(appointments) {
     if (!appointments)
         return [];
-    const today = startOfToday().getTime();
+    const todayYmd = formatDateToLocalYearMonthDay(new Date());
     return appointments
-        .filter((appointment) => ACTIVE_STATUSES.has(appointment.status) &&
-        new Date(appointment.date).getTime() >= today)
-        .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime() ||
+        .filter((appointment) => {
+            if (!ACTIVE_STATUSES.has(appointment.status))
+                return false;
+            const apptYmd = formatAppointmentDateToYearMonthDay(appointment.date);
+            return Boolean(apptYmd) && apptYmd >= todayYmd;
+        })
+        .sort((a, b) => formatAppointmentDateToYearMonthDay(a.date).localeCompare(formatAppointmentDateToYearMonthDay(b.date)) ||
         (a.time || "").localeCompare(b.time || ""));
 }
 /** All appointments scheduled for today, sorted by time ascending. */

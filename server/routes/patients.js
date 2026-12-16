@@ -1,6 +1,9 @@
 const { Router } = require('express')
+const fs = require('fs')
+const path = require('path')
 const { db, rtdb } = require('../db')
 const { authenticate, clearUserCache, requireRole, requirePatientAccess, withErrors } = require('../middleware')
+const { ACTIVE_SLOT_STATUSES, releaseSlotLock } = require('../slot-locks')
 const {
   patientFormSchema,
   patientNotesSchema,
@@ -15,6 +18,20 @@ const {
 } = require('../validate').default
 const { PAGINATION_DEFAULTS, ROLES, PERMANENT_TEETH, TOOTH_STATUSES } = require('../constants')
 
+const XRAY_DIR = path.resolve(__dirname, '..', '..', 'public', 'xrays')
+
+function removeToothXrayFile(xrayUrl) {
+  if (typeof xrayUrl !== 'string' || !xrayUrl.startsWith('/xrays/')) return
+  const safeName = path.basename(xrayUrl)
+  const filePath = path.resolve(XRAY_DIR, safeName)
+  if (!filePath.startsWith(XRAY_DIR + path.sep)) return
+  try {
+    fs.unlinkSync(filePath)
+  } catch (err) {
+    if (err?.code !== 'ENOENT') console.warn('[xray cleanup]', err.message)
+  }
+}
+
 const router = Router()
 
 function normalizeXrayList(raw, legacyUrl) {
@@ -28,21 +45,6 @@ const IMAGE_CATEGORY_CONFIG = {
   xray: { rtdbNode: 'patientXrays', responseField: 'xrays', label: 'X-ray' },
   'pre-op': { rtdbNode: 'patientPreOp', responseField: 'preOpImages', label: 'Pre-Op' },
   'post-op': { rtdbNode: 'patientPostOp', responseField: 'postOpImages', label: 'Post-Op' },
-}
-
-async function readPatientXrays(patientId, legacyPatient) {
-  const snap = await rtdb.ref(`patientXrays/${patientId}`).once('value')
-  if (snap.exists()) {
-    return normalizeXrayList(snap.val(), null)
-  }
-  return normalizeXrayList(legacyPatient?.xrays, legacyPatient?.xrayUrl)
-}
-
-async function readPatientImageList(patientId, category, legacyPatient) {
-  if (category === 'xray') return readPatientXrays(patientId, legacyPatient)
-  const { rtdbNode } = IMAGE_CATEGORY_CONFIG[category]
-  const snap = await rtdb.ref(`${rtdbNode}/${patientId}`).once('value')
-  return snap.exists() ? normalizeXrayList(snap.val(), null) : []
 }
 
 // GET /api/patients?search=&page=&limit=
@@ -106,11 +108,17 @@ router.post('/', authenticate, requireRole(ROLES.DENTIST, ROLES.ASSISTANT), with
   const parsed = patientFormSchema.safeParse(body)
   if (!parsed.success) return handleValidationError(res, parsed.error)
 
+  const normalizedEmail = parsed.data.email.trim().toLowerCase()
+  const duplicate = await db.patient.findUnique({ where: { email: normalizedEmail } })
+  if (duplicate) {
+    return res.status(409).json({ error: 'A patient with this email address already exists.' })
+  }
+
   const created = await db.patient.create({
     data: {
       name: parsed.data.name,
       phone: parsed.data.phone,
-      email: parsed.data.email,
+      email: normalizedEmail,
       dateOfBirth: parsed.data.dateOfBirth,
       address: parsed.data.address ?? '',
       notes: parsed.data.notes ?? '',
@@ -165,12 +173,20 @@ router.put('/:id', authenticate, requireRole(ROLES.DENTIST, ROLES.ASSISTANT), wi
   const parsed = patientFormSchema.safeParse(body)
   if (!parsed.success) return handleValidationError(res, parsed.error)
 
+  const normalizedEmail = parsed.data.email.trim().toLowerCase()
+  if (normalizedEmail !== String(existing.email || '').trim().toLowerCase()) {
+    const duplicate = await db.patient.findUnique({ where: { email: normalizedEmail } })
+    if (duplicate && duplicate.id !== id) {
+      return res.status(409).json({ error: 'A patient with this email address already exists.' })
+    }
+  }
+
   const updated = await db.patient.update({
     where: { id },
     data: {
       name: parsed.data.name,
       phone: parsed.data.phone,
-      email: parsed.data.email,
+      email: normalizedEmail,
       dateOfBirth: parsed.data.dateOfBirth,
       address: parsed.data.address ?? '',
       notes: parsed.data.notes ?? '',
@@ -328,9 +344,15 @@ router.put('/:id/consent/countersign', authenticate, requireRole(ROLES.DENTIST),
   const existing = await db.patient.findUnique({ where: { id } })
   if (!existing) return res.status(404).json({ error: 'Patient not found' })
 
-  if (!existing.informedConsent?.signedAt) {
+  const ack = Array.isArray(existing.informedConsent?.acknowledgedClauses)
+    ? existing.informedConsent.acknowledgedClauses
+    : existing.informedConsent?.acknowledgedClauses && typeof existing.informedConsent.acknowledgedClauses === 'object'
+      ? Object.values(existing.informedConsent.acknowledgedClauses)
+      : []
+
+  if (!existing.informedConsent?.signedAt || new Set(ack).size < 10) {
     return res.status(400).json({
-      error: 'The patient must digitally sign the informed consent before the dentist can countersign.',
+      error: 'The patient must digitally sign all 10 informed consent clauses before the dentist can countersign.',
     })
   }
 
@@ -427,25 +449,34 @@ router.put('/:id/xray', authenticate, requireRole(ROLES.DENTIST), withErrors(asy
     return res.status(400).json({ error: 'Nothing to update' })
   }
 
-  const currentXrays = await readPatientXrays(id, existing)
-  const edit = applyXrayEdit({ xrays: currentXrays }, { xrayData, removeXray, removeXrayIndex })
-  if (edit.error) return res.status(400).json({ error: edit.error })
+  let txError = null
+  let nextList = []
+  await rtdb.ref(`patientXrays/${id}`).transaction((raw) => {
+    const currentXrays = raw !== null && raw !== undefined
+      ? normalizeXrayList(raw, null)
+      : normalizeXrayList(existing.xrays, existing.xrayUrl)
+    const edit = applyXrayEdit({ xrays: currentXrays }, { xrayData, removeXray, removeXrayIndex })
+    if (edit.error) {
+      txError = edit.error
+      return
+    }
+    txError = null
+    nextList = edit.next
+    return edit.next.length ? edit.next : null
+  })
+  if (txError) return res.status(400).json({ error: txError })
 
-  // Persist X-rays in their own RTDB node so list queries on `patients` stay small,
-  // and clear any legacy inline fields on the patient node.
-  const [updated] = await Promise.all([
-    db.patient.update({
-      where: { id },
-      data: {
-        xrays: null,
-        xrayUrl: null,
-        updatedAt: new Date(),
-      },
-    }),
-    rtdb.ref(`patientXrays/${id}`).set(edit.next.length ? edit.next : null),
-  ])
+  // Clear any legacy inline fields on the patient node.
+  const updated = await db.patient.update({
+    where: { id },
+    data: {
+      xrays: null,
+      xrayUrl: null,
+      updatedAt: new Date(),
+    },
+  })
 
-  return res.json({ ...updated, xrays: edit.next })
+  return res.json({ ...updated, xrays: nextList })
 }))
 
 // PUT /api/patients/:id/images — Pre-Op, Post-Op, or X-ray attachments (max 10 per category)
@@ -464,14 +495,27 @@ router.put('/:id/images', authenticate, requireRole(ROLES.DENTIST), withErrors(a
   }
 
   const config = IMAGE_CATEGORY_CONFIG[category]
-  const current = await readPatientImageList(id, category, existing)
-  const edit = applyXrayEdit(
-    { xrays: current },
-    { xrayData: imageData, removeXray: removeAll, removeXrayIndex: removeIndex }
-  )
-  if (edit.error) {
-    return res.status(400).json({ error: edit.error.replace(/X-ray/g, config.label) })
-  }
+  let txError = null
+  let nextList = []
+  await rtdb.ref(`${config.rtdbNode}/${id}`).transaction((raw) => {
+    const current = raw !== null && raw !== undefined
+      ? normalizeXrayList(raw, null)
+      : category === 'xray'
+        ? normalizeXrayList(existing.xrays, existing.xrayUrl)
+        : []
+    const edit = applyXrayEdit(
+      { xrays: current },
+      { xrayData: imageData, removeXray: removeAll, removeXrayIndex: removeIndex }
+    )
+    if (edit.error) {
+      txError = edit.error.replace(/X-ray/g, config.label)
+      return
+    }
+    txError = null
+    nextList = edit.next
+    return edit.next.length ? edit.next : null
+  })
+  if (txError) return res.status(400).json({ error: txError })
 
   const updateFields = { updatedAt: new Date() }
   if (category === 'xray') {
@@ -479,12 +523,9 @@ router.put('/:id/images', authenticate, requireRole(ROLES.DENTIST), withErrors(a
     updateFields.xrayUrl = null
   }
 
-  const [updated] = await Promise.all([
-    db.patient.update({ where: { id }, data: updateFields }),
-    rtdb.ref(`${config.rtdbNode}/${id}`).set(edit.next.length ? edit.next : null),
-  ])
+  const updated = await db.patient.update({ where: { id }, data: updateFields })
 
-  return res.json({ ...updated, [config.responseField]: edit.next })
+  return res.json({ ...updated, [config.responseField]: nextList })
 }))
 
 // DELETE /api/patients/:id
@@ -493,6 +534,17 @@ router.delete('/:id', authenticate, requireRole(ROLES.DENTIST, ROLES.ASSISTANT),
 
   const existing = await db.patient.findUnique({ where: { id } })
   if (!existing) return res.status(404).json({ error: 'Patient not found' })
+
+  const [patientAppts, patientTeeth] = await Promise.all([
+    db.appointment.findMany({ where: { patientId: id } }),
+    db.tooth.findMany({ where: { patientId: id } }),
+  ])
+
+  const activeAppts = patientAppts.filter((a) => ACTIVE_SLOT_STATUSES.includes(a.status))
+  await Promise.all(activeAppts.map((a) => releaseSlotLock(a.date, a.time, a.id)))
+  for (const t of patientTeeth) {
+    if (t.xrayUrl) removeToothXrayFile(t.xrayUrl)
+  }
 
   await Promise.all([
     db.tooth.deleteMany({ where: { patientId: id } }),

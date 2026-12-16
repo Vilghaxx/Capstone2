@@ -51,12 +51,11 @@ const rtdb = getDatabase()
 const DB_TIMEOUT_MS = 120_000
 
 function withTimeout(promise, ms = DB_TIMEOUT_MS) {
-  return Promise.race([
-    promise,
-    new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('Firebase query timed out')), ms)
-    ),
-  ])
+  let timer
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Firebase query timed out')), ms)
+  })
+  return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timer))
 }
 
 function now() {
@@ -87,12 +86,12 @@ function toPrimitive(v) {
 function deepToPrimitive(data) {
   const out = {}
   for (const [k, v] of Object.entries(data)) {
-    if (k === 'id') continue
+    if (k === 'id' || v === undefined) continue
     if (v instanceof Date) { out[k] = v.toISOString(); continue }
     if (v && typeof v === 'object' && !Array.isArray(v)) {
       const nested = {}
       for (const [nk, nv] of Object.entries(v)) {
-        nested[nk] = toPrimitive(nv)
+        if (nv !== undefined) nested[nk] = toPrimitive(nv)
       }
       out[k] = nested
     } else {
@@ -269,7 +268,7 @@ function collection(name) {
     const id = existing.id
     const upd = {}
     for (const [k, v] of Object.entries(data)) {
-      if (k !== 'id') upd[k] = toPrimitive(v)
+      if (k !== 'id' && v !== undefined) upd[k] = toPrimitive(v)
     }
     upd.updatedAt = now()
     await collRef().child(id).update(upd)
@@ -288,52 +287,7 @@ function collection(name) {
       const snap = await refOnce(collRef())
       return snap.exists() ? Object.keys(snap.val()).length : 0
     }
-    const eqFields = {}
-    const opFields = {}
-    const containsFilters = []
-    if (where) {
-      for (const [k, v] of Object.entries(where)) {
-        if (k.includes('_') && v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date)) {
-          for (const [nk, nv] of Object.entries(v)) {
-            eqFields[nk] = nv
-          }
-          continue
-        }
-        if (v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date)) {
-          const obj = v
-          if ('contains' in obj) { containsFilters.push({ key: k, val: obj.contains }); continue }
-          if ('gte' in obj || 'gt' in obj || 'lte' in obj || 'lt' in obj) {
-            opFields[k] = obj
-            continue
-          }
-        }
-        eqFields[k] = v
-      }
-    }
-    let docs
-    if (Object.keys(eqFields).length > 0) {
-      const eqEntries = Object.entries(eqFields)
-      const [field, value] = eqEntries[0]
-      const snap = await refOnce(collRef().orderByChild(field).equalTo(toPrimitive(value)))
-      docs = allDocData(snap)
-      for (let i = 1; i < eqEntries.length; i++) {
-        const [k, v] = eqEntries[i]
-        docs = docs.filter(d => d[k] === toPrimitive(v))
-      }
-    } else {
-      const snap = await refOnce(collRef())
-      docs = allDocData(snap)
-    }
-    for (const [k, obj] of Object.entries(opFields)) {
-      if ('gte' in obj) { const val = toPrimitive(obj.gte); docs = docs.filter(d => d[k] >= val) }
-      if ('gt' in obj) { const val = toPrimitive(obj.gt); docs = docs.filter(d => d[k] > val) }
-      if ('lte' in obj) { const val = toPrimitive(obj.lte); docs = docs.filter(d => d[k] <= val) }
-      if ('lt' in obj) { const val = toPrimitive(obj.lt); docs = docs.filter(d => d[k] < val) }
-    }
-    for (const { key, val } of containsFilters) {
-      const search = val.toLowerCase()
-      docs = docs.filter(d => String(d[key] ?? '').toLowerCase().includes(search))
-    }
+    const docs = await findMany({ where })
     return docs.length
   }
 

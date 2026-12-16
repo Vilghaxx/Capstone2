@@ -23,10 +23,3 @@ export const treatmentFormSchema = z.object({
     cost: z.coerce.number().min(0, "Cost must be a positive number"),
     followUpDate: z.string().nullable().optional(),
 });
-export const treatmentUpdateSchema = z.object({
-    procedure: z.string().min(2).optional(),
-    medicines: z.string().max(500).optional(),
-    notes: z.string().max(1000).optional(),
-    cost: z.coerce.number().min(0).optional(),
-    followUpDate: z.string().nullable().optional(),
-});

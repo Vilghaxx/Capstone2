@@ -49,27 +49,7 @@ function renderView(view) {
             return <LoginView />;
     }
 }
-function AppContent() {
-    const { user, initialized, loading } = useAuth();
-    const { view, navigate, init } = useNav();
-    // Initialise the hash router once.
-    useEffect(() => {
-        const cleanup = init();
-        return cleanup;
-    }, [init]);
-    // While the session is being restored on first mount, show a loader.
-    if (!initialized || loading) {
-        return (<div className="flex min-h-screen items-center justify-center">
-        <LoadingSpinner text="Starting Dental System…" size="lg"/>
-      </div>);
-    }
-    if (!user) {
-        return (<AnimatePresence mode="wait">
-        <motion.div key="login" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2, ease: "easeOut" }}>
-          <LoginView />
-        </motion.div>
-      </AnimatePresence>);
-    }
+function renderAuthenticatedApp(user, view, navigate) {
     // Authenticated on a non-authed view → go to dashboard.
     if (!AUTHED_VIEWS.includes(view)) {
         return (<AppShell>
@@ -78,7 +58,7 @@ function AppContent() {
         </ViewTransition>
       </AppShell>);
     }
-    // Role-gate patient-only views.
+    // Role-gate staff-only views.
     if (user.role === "patient" && (view === "patients" || view === "appointments" || view === "billing" || view === "patient-profile")) {
         return (<AppShell>
         <ViewTransition view={view}>
@@ -94,7 +74,7 @@ function AppContent() {
         </ViewTransition>
       </AppShell>);
     }
-    // Role-gate patient-only views (book + my-appointments) — staff cannot
+    // Role-gate patient-only views (book + my-appointments + my-profile) — staff cannot
     // access them because they have no patient profile to book against.
     if ((user.role === "dentist" || user.role === "assistant") &&
         (view === "book" || view === "my-appointments" || view === "my-profile")) {
@@ -115,6 +95,32 @@ function AppContent() {
     return (<AppShell>
       <ViewTransition view={view}>{renderView(view)}</ViewTransition>
     </AppShell>);
+}
+function AppContent() {
+    const { user, initialized, loading, loginTransitionActive } = useAuth();
+    const { view, navigate, init } = useNav();
+    // Initialise the hash router once.
+    useEffect(() => {
+        const cleanup = init();
+        return cleanup;
+    }, [init]);
+    // While the session is being restored on first mount, show a loader.
+    if (!initialized || loading) {
+        return (<div className="flex min-h-screen items-center justify-center">
+        <LoadingSpinner text="Starting Dental System…" size="lg"/>
+      </div>);
+    }
+    const showApp = Boolean(user);
+    const showLogin = !user || loginTransitionActive;
+    // Keep the login overlay at a stable Fragment index so LoginView stays
+    // mounted seamlessly across user: null -> user: {...} while the Tooth Fairy
+    // punch & shockwave transition reveals the live AppShell underneath.
+    return (<>
+      {showApp ? renderAuthenticatedApp(user, view, navigate) : null}
+      {showLogin ? (<div className={showApp ? "fixed inset-0 z-50 overflow-hidden" : "relative min-h-screen w-full"}>
+          <LoginView />
+        </div>) : null}
+    </>);
 }
 /** Wraps a view with a smooth fade/slide transition keyed on the view name. */
 function ViewTransition({ view, children, }) {

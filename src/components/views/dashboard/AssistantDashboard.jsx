@@ -17,6 +17,11 @@ import { getTodaysAppointments, countPendingAppointments, } from "./dashboard-he
 /* ------------------------------------------------------------------ */
 /** Single row in the recent unpaid bills list. */
 function UnpaidBillRow({ bill }) {
+    const cost = typeof bill.cost === "number" ? bill.cost : 0;
+    const paid = typeof bill.paidAmount === "number"
+        ? bill.paidAmount
+        : bill.paid ? cost : 0;
+    const balance = Math.max(0, Math.round((cost - paid) * 100) / 100);
     return (<div className="flex items-center justify-between gap-3 xs:gap-4 rounded-lg border bg-card p-3 xs:p-4 transition-colors hover:bg-accent/40">
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium">
@@ -28,8 +33,11 @@ function UnpaidBillRow({ bill }) {
       </div>
       <div className="shrink-0 text-right">
         <p className="text-sm font-semibold text-rose-600 dark:text-rose-400">
-          {formatCurrency(bill.cost)}
+          {formatCurrency(balance)}
         </p>
+        {paid > 0 && (<p className="text-[11px] text-muted-foreground">
+            of {formatCurrency(cost)}
+          </p>)}
         <p className="text-xs text-muted-foreground">{formatDate(bill.date)}</p>
       </div>
     </div>);

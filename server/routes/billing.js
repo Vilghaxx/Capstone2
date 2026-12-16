@@ -1,5 +1,5 @@
 const { Router } = require('express')
-const { db } = require('../db')
+const { db, rtdb } = require('../db')
 const { authenticate, requireRole, requirePatientAccess, withErrors } = require('../middleware')
 const { paymentFormSchema, handleValidationError } = require('../validate').default
 const { ROLES } = require('../constants')
@@ -114,39 +114,47 @@ router.put('/:id/pay', authenticate, requireRole(ROLES.DENTIST, ROLES.ASSISTANT)
 
   const { paymentMethod, paidAmount } = parsed.data
 
-  const existing = await db.treatment.findUnique({ where: { id: treatmentId } })
-  if (!existing) return res.status(404).json({ error: 'Treatment not found' })
+  const precheck = await db.treatment.findUnique({ where: { id: treatmentId } })
+  if (!precheck) return res.status(404).json({ error: 'Treatment not found' })
 
-  const cost = typeof existing.cost === 'number' ? existing.cost : 0
-  const prevPaid = typeof existing.paidAmount === 'number'
-    ? existing.paidAmount
-    : existing.paid ? cost : 0
+  let txError = null
+  const { committed, snapshot } = await rtdb.ref(`treatments/${treatmentId}`).transaction((existing) => {
+    if (!existing) return existing
 
-  if (existing.paid && prevPaid >= cost) {
-    return res.status(400).json({ error: 'Treatment is already fully paid' })
-  }
+    const cost = typeof existing.cost === 'number' ? existing.cost : 0
+    const prevPaid = typeof existing.paidAmount === 'number'
+      ? existing.paidAmount
+      : existing.paid ? cost : 0
 
-  const remaining = Math.max(0, Math.round((cost - prevPaid) * 100) / 100)
-  if (paidAmount > remaining + 0.01) {
-    return res.status(400).json({
-      error: `Payment amount exceeds remaining balance of ${remaining.toFixed(2)}`,
-    })
-  }
+    if (existing.paid && prevPaid >= cost) {
+      txError = { status: 400, error: 'Treatment is already fully paid' }
+      return
+    }
 
-  const newTotalPaid = Math.round((prevPaid + paidAmount) * 100) / 100
-  const isFullyPaid = newTotalPaid >= Math.max(0, cost - 0.005)
-  const paidAt = new Date()
-  const existingPayments = Array.isArray(existing.payments)
-    ? existing.payments
-    : existing.payments && typeof existing.payments === 'object'
-      ? Object.values(existing.payments)
-      : []
+    const remaining = Math.max(0, Math.round((cost - prevPaid) * 100) / 100)
+    if (paidAmount > remaining + 0.01) {
+      txError = {
+        status: 400,
+        error: `Payment amount exceeds remaining balance of ${remaining.toFixed(2)}`,
+      }
+      return
+    }
 
-  const updated = await db.treatment.update({
-    where: { id: treatmentId },
-    data: {
+    txError = null
+    const newTotalPaid = Math.round((prevPaid + paidAmount) * 100) / 100
+    const isFullyPaid = newTotalPaid >= Math.max(0, cost - 0.005)
+    const paidAtIso = new Date().toISOString()
+    const existingPayments = Array.isArray(existing.payments)
+      ? existing.payments
+      : existing.payments && typeof existing.payments === 'object'
+        ? Object.values(existing.payments)
+        : []
+
+    return {
+      ...existing,
+      id: existing.id || treatmentId,
       paid: isFullyPaid,
-      paidAt,
+      paidAt: paidAtIso,
       paidBy: req.user.name,
       paymentMethod,
       paidAmount: isFullyPaid ? Math.min(newTotalPaid, cost) : newTotalPaid,
@@ -155,14 +163,22 @@ router.put('/:id/pay', authenticate, requireRole(ROLES.DENTIST, ROLES.ASSISTANT)
         {
           amount: paidAmount,
           paymentMethod,
-          paidAt: paidAt.toISOString(),
+          paidAt: paidAtIso,
           paidBy: req.user.name,
         },
       ],
-    },
+      updatedAt: paidAtIso,
+    }
   })
 
-  return res.json(updated)
+  if (txError) {
+    return res.status(txError.status).json({ error: txError.error })
+  }
+  if (!committed || !snapshot?.exists()) {
+    return res.status(404).json({ error: 'Treatment not found' })
+  }
+
+  return res.json({ id: treatmentId, ...snapshot.val() })
 }))
 
 module.exports = router

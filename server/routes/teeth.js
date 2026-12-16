@@ -9,8 +9,20 @@ const crypto = require('crypto')
 
 const router = Router()
 
-const XRAY_DIR = path.join(__dirname, '..', '..', 'public', 'xrays')
+const XRAY_DIR = path.resolve(__dirname, '..', '..', 'public', 'xrays')
 if (!fs.existsSync(XRAY_DIR)) fs.mkdirSync(XRAY_DIR, { recursive: true })
+
+function removeToothXrayFile(xrayUrl) {
+  if (typeof xrayUrl !== 'string' || !xrayUrl.startsWith('/xrays/')) return
+  const safeName = path.basename(xrayUrl)
+  const filePath = path.resolve(XRAY_DIR, safeName)
+  if (!filePath.startsWith(XRAY_DIR + path.sep)) return
+  try {
+    fs.unlinkSync(filePath)
+  } catch (err) {
+    if (err?.code !== 'ENOENT') console.warn('[tooth xray cleanup]', err.message)
+  }
+}
 
 // GET /api/teeth/:patientId
 router.get('/:patientId', authenticate, requirePatientAccess((req) => req.params.patientId), withErrors(async (req, res) => {
@@ -114,6 +126,13 @@ router.put('/:patientId/:toothNumber', authenticate, requireRole(ROLES.DENTIST),
   const parsed = toothUpdateSchema.safeParse(body)
   if (!parsed.success) return handleValidationError(res, parsed.error)
 
+  const patient = await db.patient.findUnique({ where: { id: patientId } })
+  if (!patient) return res.status(404).json({ error: 'Patient not found' })
+
+  const existingTooth = await db.tooth.findUnique({
+    where: { patientId_toothNumber: { patientId, toothNumber: toothNumberNum } },
+  })
+
   const { status, conditionCode, surfaces, notes, treatmentPlan, xrayData, xrayFilename, removeXray } = parsed.data
 
   let xrayUrl
@@ -123,10 +142,10 @@ router.put('/:patientId/:toothNumber', authenticate, requireRole(ROLES.DENTIST),
     const ext = (xrayFilename || '').match(/\.(png|jpe?g|webp)$/i)?.[0]?.toLowerCase() || '.png'
     const fname = `tooth_${safePatientId}_${toothNumberNum}_${crypto.randomBytes(6).toString('hex')}${ext}`
     const targetPath = path.resolve(XRAY_DIR, fname)
-    if (!targetPath.startsWith(path.resolve(XRAY_DIR) + path.sep)) {
+    if (!targetPath.startsWith(XRAY_DIR + path.sep)) {
       return res.status(400).json({ error: 'Invalid X-ray filename' })
     }
-    const base64 = xrayData.replace(/^data:image\/\w+;base64,/, '')
+    const base64 = xrayData.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '')
     fs.writeFileSync(targetPath, Buffer.from(base64, 'base64'))
     xrayUrl = `/xrays/${fname}`
   }
@@ -160,6 +179,10 @@ router.put('/:patientId/:toothNumber', authenticate, requireRole(ROLES.DENTIST),
       xrayUrl: xrayUrl ?? null,
     },
   })
+
+  if (existingTooth?.xrayUrl && (removeXray || (xrayUrl && xrayUrl !== existingTooth.xrayUrl))) {
+    removeToothXrayFile(existingTooth.xrayUrl)
+  }
 
   return res.json(tooth)
 }))

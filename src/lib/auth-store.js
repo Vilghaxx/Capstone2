@@ -12,13 +12,22 @@ export const useAuth = create((set) => ({
     token: getToken(),
     loading: true,
     initialized: false,
-    googleLogin: async (credential) => {
+    loginTransitionActive: false,
+    googleLogin: async (credential, options = {}) => {
         const { token, user } = await authApi.googleLogin(credential);
         setToken(token);
         if (onLogoutCallback)
             onLogoutCallback();
-        set({ user, token, initialized: true });
+        set({
+            user,
+            token,
+            initialized: true,
+            loginTransitionActive: Boolean(options.withTransition),
+        });
         return user;
+    },
+    finishLoginTransition: () => {
+        set({ loginTransitionActive: false });
     },
     updateUser: (patch) => {
         set((state) => (state.user ? { user: { ...state.user, ...patch } } : state));
@@ -27,21 +36,21 @@ export const useAuth = create((set) => ({
         setToken(null);
         if (onLogoutCallback)
             onLogoutCallback();
-        set({ user: null, token: null });
+        set({ user: null, token: null, loginTransitionActive: false });
     },
     restore: async () => {
         const token = getToken();
         if (!token) {
-            set({ user: null, token: null, loading: false, initialized: true });
+            set({ user: null, token: null, loading: false, initialized: true, loginTransitionActive: false });
             return;
         }
         try {
             const { user } = await authApi.me();
-            set({ user, token, loading: false, initialized: true });
+            set({ user, token, loading: false, initialized: true, loginTransitionActive: false });
         }
         catch {
             setToken(null);
-            set({ user: null, token: null, loading: false, initialized: true });
+            set({ user: null, token: null, loading: false, initialized: true, loginTransitionActive: false });
         }
     },
 }));

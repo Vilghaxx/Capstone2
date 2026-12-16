@@ -11,13 +11,6 @@ export function useAppointments(filters) {
         },
     });
 }
-export function useAppointment(id) {
-    return useQuery({
-        queryKey: queryKeys.appointmentDetail(id !== null && id !== void 0 ? id : ""),
-        queryFn: () => apiClient.get(`/api/appointments/${id}`),
-        enabled: !!id,
-    });
-}
 export function useCreateAppointment() {
     const queryClient = useQueryClient();
     return useMutation({
@@ -51,7 +44,9 @@ export function useDeleteAppointment() {
 export function useDeleteAppointments() {
     const queryClient = useQueryClient();
     return useMutation({
-        mutationFn: () => apiClient.del("/api/appointments"),
+        mutationFn: (patientId) => apiClient.del(patientId
+            ? `/api/appointments?patientId=${encodeURIComponent(patientId)}`
+            : "/api/appointments"),
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ["appointments"] });
             queryClient.invalidateQueries({ queryKey: ["schedule"] });

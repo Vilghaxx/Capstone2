@@ -124,17 +124,6 @@ export function useSavePaperConsent() {
         },
     });
 }
-export function useSavePatientXray() {
-    const queryClient = useQueryClient();
-    return useMutation({
-        mutationFn: ({ id, data }) => apiClient.put(`/api/patients/${id}/xray`, data),
-        onSuccess: (patient) => {
-            queryClient.invalidateQueries({
-                queryKey: queryKeys.patientDetail(patient.id),
-            });
-        },
-    });
-}
 export function useSavePatientImage() {
     const queryClient = useQueryClient();
     return useMutation({
@@ -169,8 +158,15 @@ export function useDeletePatient() {
     const queryClient = useQueryClient();
     return useMutation({
         mutationFn: (id) => apiClient.del(`/api/patients/${id}`),
-        onSuccess: () => {
+        onSuccess: (_data, id) => {
             queryClient.invalidateQueries({ queryKey: ["patients"] });
+            queryClient.invalidateQueries({ queryKey: queryKeys.patientDetail(id) });
+            queryClient.invalidateQueries({ queryKey: ["appointments"] });
+            queryClient.invalidateQueries({ queryKey: ["schedule"] });
+            queryClient.invalidateQueries({ queryKey: ["billing"] });
+            queryClient.invalidateQueries({ queryKey: ["billingSummary"] });
+            queryClient.invalidateQueries({ queryKey: ["treatments"] });
+            queryClient.invalidateQueries({ queryKey: ["toothTreatments"] });
         },
     });
 }

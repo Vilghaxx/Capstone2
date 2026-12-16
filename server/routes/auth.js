@@ -78,12 +78,18 @@ router.post('/google', withErrors(async (req, res) => {
   const parsed = googleCredentialSchema.safeParse(body)
   if (!parsed.success) return handleValidationError(res, parsed.error)
 
+  const googleClientId = process.env.GOOGLE_CLIENT_ID?.trim()
+  if (!googleClientId) {
+    console.error('[google auth] GOOGLE_CLIENT_ID is not configured')
+    return res.status(503).json({ error: 'Google sign-in is not configured' })
+  }
+
   let googlePayload
   try {
-    const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID)
+    const client = new OAuth2Client(googleClientId)
     const ticket = await client.verifyIdToken({
       idToken: parsed.data.credential,
-      audience: process.env.GOOGLE_CLIENT_ID,
+      audience: googleClientId,
     })
     googlePayload = ticket.getPayload()
   } catch (err) {
@@ -91,11 +97,13 @@ router.post('/google', withErrors(async (req, res) => {
     return res.status(401).json({ error: 'Invalid Google credential' })
   }
 
-  if (!googlePayload.email_verified) {
+  if (!googlePayload?.email_verified || !googlePayload?.email) {
     return res.status(401).json({ error: 'Google email not verified' })
   }
 
-  const { email, name, sub: googleId } = googlePayload
+  const email = String(googlePayload.email).trim().toLowerCase()
+  const name = String(googlePayload.name || email.split('@')[0] || 'Patient').trim()
+  const googleId = googlePayload.sub
 
   // Returning Google user → log in directly
   const existingByGoogleId = await db.user.findUnique({ where: { googleId } })
@@ -244,7 +252,9 @@ router.put('/profile', authenticate, withErrors(async (req, res) => {
     address: address ?? '',
     allergies: allergies ?? '',
     specialCondition: specialCondition ?? '',
-    ...demographics,
+  }
+  for (const [k, v] of Object.entries(demographics)) {
+    if (v !== undefined) updateData[k] = v
   }
   if (medicalHistory !== undefined) {
     updateData.medicalHistory = {

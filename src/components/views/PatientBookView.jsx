@@ -65,7 +65,7 @@ export default function PatientBookView() {
     const user = useAuth((s) => s.user);
     const navigate = useNav((s) => s.navigate);
     const createAppt = useCreateAppointment();
-    const { data: profile, isLoading: profileLoading } = useMyProfile();
+    const { data: profile, isLoading: profileLoading, isError: profileError, refetch: refetchProfile } = useMyProfile();
     const [selectedDate, setSelectedDate] = useState(new Date());
     const [submitting, setSubmitting] = useState(false);
     // Booking dialog state
@@ -162,11 +162,17 @@ export default function PatientBookView() {
         <Skeleton className="h-72 w-full rounded-xl"/>
       </div>);
     }
+    // Guard: profile fetch error (do not fall through to booking form)
+    if (profileError || !profile?.patient) {
+        return (<div className="mx-auto max-w-2xl px-4 py-10">
+        <EmptyState title="Could not verify your profile" message="We couldn't load your profile details right now. Please try again." action={<Button type="button" variant="outline" onClick={() => refetchProfile()}>
+              Retry
+            </Button>}/>
+      </div>);
+    }
     // Guard: important profile, medical history, and consent info required before booking
-    const missingRequirements = profile?.patient
-        ? getMissingProfileRequirements(profile.patient)
-        : [];
-    if (profile?.patient && missingRequirements.length > 0) {
+    const missingRequirements = getMissingProfileRequirements(profile.patient);
+    if (missingRequirements.length > 0) {
         const firstTab = missingRequirements[0].tab;
         const tabSections = [
             { tab: "basic", title: "1. Basic Info", items: missingRequirements.filter((m) => m.tab === "basic") },

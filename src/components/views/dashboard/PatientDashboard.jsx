@@ -88,8 +88,8 @@ export function PatientDashboard() {
       </div>
 
       {/* Upcoming appointments */}
-      <AppointmentListCard title="Upcoming Appointments" description={upcoming.length > 0
-            ? `You have ${upcoming.length} upcoming visit${upcoming.length === 1 ? "" : "s"}.`
+      <AppointmentListCard title="Upcoming Appointments" description={upcomingCount > 0
+            ? `You have ${upcomingCount} upcoming visit${upcomingCount === 1 ? "" : "s"}.`
             : "Your upcoming visits will appear here."} appointments={upcoming} loading={loading} emptyTitle="No upcoming appointments" emptyMessage="Book a visit to see it appear here." viewAllOnClick={() => navigate("my-appointments")}/>
     </div>);
 }

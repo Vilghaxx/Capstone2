@@ -1,5 +1,5 @@
 const { Router } = require('express')
-const { db } = require('../db')
+const { db, rtdb } = require('../db')
 const { authenticate, requireRole, requirePatientAccess, withErrors } = require('../middleware')
 const { treatmentFormSchema, treatmentUpdateSchema, handleValidationError } = require('../validate').default
 const { ROLES, TOOTH_STATUSES } = require('../constants')
@@ -30,50 +30,66 @@ router.post('/', authenticate, requireRole(ROLES.DENTIST), withErrors(async (req
       : []
 
   const shouldTouchTeeth = resolvedTeeth.length > 0 && updateTeethStatus !== false
+  const nowDate = new Date()
+  const nowIso = nowDate.toISOString()
+  const isZeroCost = cost <= 0
 
-  const treatment = await db.$transaction(async (tx) => {
-    const created = await tx.treatment.create({
-      data: {
-        patientId,
-        toothNumber: resolvedTeeth.length > 0 ? resolvedTeeth[0] : null,
-        toothNumbers: resolvedTeeth.length > 0 ? resolvedTeeth : null,
-        scope: scope ?? null,
-        procedure,
-        medicines: medicines ?? '',
-        notes,
-        cost,
-        followUpDate: followUpDate ?? null,
-        date: new Date(),
-        dentistId: req.user.sub,
-        dentistName: req.user.name,
-        paid: false,
-      },
-    })
+  const created = await db.treatment.create({
+    data: {
+      patientId,
+      toothNumber: resolvedTeeth.length > 0 ? resolvedTeeth[0] : null,
+      toothNumbers: resolvedTeeth.length > 0 ? resolvedTeeth : null,
+      scope: scope ?? null,
+      procedure,
+      medicines: medicines ?? '',
+      notes,
+      cost,
+      followUpDate: followUpDate ?? null,
+      date: nowDate,
+      dentistId: req.user.sub,
+      dentistName: req.user.name,
+      paid: isZeroCost,
+      paidAmount: 0,
+      ...(isZeroCost ? { paidAt: nowDate, paidBy: req.user.name, paymentMethod: 'none' } : {}),
+    },
+  })
 
-    if (shouldTouchTeeth) {
-      for (const num of resolvedTeeth) {
-        await tx.tooth.upsert({
-          where: { patientId_toothNumber: { patientId, toothNumber: num } },
-          update: {
-            status: TOOTH_STATUSES.TREATED,
-            lastTreatment: procedure,
-            lastTreatmentDate: new Date(),
-          },
-          create: {
-            patientId,
-            toothNumber: num,
-            status: TOOTH_STATUSES.TREATED,
-            lastTreatment: procedure,
-            lastTreatmentDate: new Date(),
-          },
-        })
+  if (shouldTouchTeeth) {
+    const existingTeeth = await db.tooth.findMany({ where: { patientId } })
+    const existingByNumber = new Map(existingTeeth.map((t) => [t.toothNumber, t]))
+    const updates = {}
+
+    for (const num of resolvedTeeth) {
+      const existingTooth = existingByNumber.get(num)
+      if (existingTooth) {
+        updates[`teeth/${existingTooth.id}`] = {
+          ...existingTooth,
+          status: TOOTH_STATUSES.TREATED,
+          lastTreatment: procedure,
+          lastTreatmentDate: nowIso,
+          updatedAt: nowIso,
+        }
+      } else {
+        const newId = rtdb.ref('teeth').push().key
+        updates[`teeth/${newId}`] = {
+          id: newId,
+          patientId,
+          toothNumber: num,
+          status: TOOTH_STATUSES.TREATED,
+          lastTreatment: procedure,
+          lastTreatmentDate: nowIso,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        }
       }
     }
 
-    return created
-  })
+    if (Object.keys(updates).length > 0) {
+      await rtdb.ref().update(updates)
+    }
+  }
 
-  return res.status(201).json(treatment)
+  return res.status(201).json(created)
 }))
 
 // GET /api/treatments/tooth/:patientId/:toothNumber
@@ -129,9 +145,24 @@ router.put('/:id', authenticate, requireRole(ROLES.DENTIST), withErrors(async (r
     return handleValidationError(res, parsed.error)
   }
 
+  const updateData = { ...parsed.data }
+  if (parsed.data.cost !== undefined) {
+    const existingCost = typeof existing.cost === 'number' ? existing.cost : 0
+    const prevPaid = typeof existing.paidAmount === 'number'
+      ? existing.paidAmount
+      : existing.paid ? existingCost : 0
+    const nextCost = parsed.data.cost
+    const nextPaid = prevPaid >= Math.max(0, nextCost - 0.005)
+    updateData.paid = nextPaid
+    updateData.paidAmount = nextPaid ? Math.min(prevPaid, nextCost) : prevPaid
+    if (nextPaid && !existing.paidAt) {
+      updateData.paidAt = new Date()
+    }
+  }
+
   const updated = await db.treatment.update({
     where: { id },
-    data: parsed.data,
+    data: updateData,
   })
 
   return res.json(updated)

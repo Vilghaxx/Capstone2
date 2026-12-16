@@ -4,8 +4,7 @@ const { authenticate, requireRole, withErrors } = require('../middleware')
 const { appointmentFormSchema, appointmentUpdateSchema, patientAppointmentUpdateSchema, handleValidationError } = require('../validate').default
 const { APPOINTMENT_STATUSES, ROLES } = require('../constants')
 const { sendAppointmentScheduledEmail } = require('../mailer')
-
-const ACTIVE_SLOT_STATUSES = [APPOINTMENT_STATUSES.PENDING, APPOINTMENT_STATUSES.SCHEDULED]
+const { ACTIVE_SLOT_STATUSES, dateToYmd, slotLockKey, acquireSlotLock, releaseSlotLock } = require('../slot-locks')
 
 const REQUIRED_MEDICAL_HISTORY_KEYS = [
   'goodHealth',
@@ -59,12 +58,6 @@ function getMissingProfileRequirements(patient) {
   return missing
 }
 
-function dateToYmd(date) {
-  const d = date instanceof Date ? date : new Date(date)
-  if (Number.isNaN(d.getTime())) return ''
-  return d.toISOString().slice(0, 10)
-}
-
 function clinicTodayYmd(now = new Date()) {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Manila',
@@ -85,28 +78,11 @@ function isAppointmentInPast(appointment, now = new Date()) {
   return ymd < clinicTodayYmd(now)
 }
 
-function slotLockKey(date, time) {
-  const ymd = dateToYmd(date)
-  return `${ymd}_${String(time).replace(':', '-')}`
-}
-
-async function acquireSlotLock(date, time, holderId) {
-  const ref = rtdb.ref(`appointmentSlots/${slotLockKey(date, time)}`)
-  const { committed } = await ref.transaction((current) => {
-    if (current === null || current === holderId) return holderId
-    return
-  })
-  return committed
-}
-
-async function releaseSlotLock(date, time, holderId) {
-  const key = slotLockKey(date, time)
-  if (!key || key.startsWith('_')) return
-  const ref = rtdb.ref(`appointmentSlots/${key}`)
-  await ref.transaction((current) => {
-    if (!holderId || current === holderId) return null
-    return current
-  }).catch(() => {})
+function isClinicSlotInPast(ymd, time, now = new Date()) {
+  if (!ymd || !time) return false
+  const start = new Date(`${ymd}T${time}:00${CLINIC_UTC_OFFSET}`)
+  if (Number.isNaN(start.getTime())) return false
+  return start.getTime() <= now.getTime()
 }
 
 async function hasSlotConflict(date, time, excludeId) {
@@ -251,7 +227,7 @@ router.post('/', authenticate, requireRole(ROLES.DENTIST, ROLES.ASSISTANT, ROLES
 
   const bookingYmd = dateToYmd(parsedDate)
   if (req.user.role === ROLES.PATIENT) {
-    if (bookingYmd < clinicTodayYmd()) {
+    if (bookingYmd < clinicTodayYmd() || isClinicSlotInPast(bookingYmd, data.time)) {
       return res.status(400).json({
         error: 'Appointments cannot be booked in the past.',
       })
@@ -408,10 +384,22 @@ router.put('/:id', authenticate, requireRole(ROLES.DENTIST, ROLES.ASSISTANT, ROL
 
     const slotDate = date ?? existing.date
     const slotTime = time ?? existing.time
+    const slotYmd = dateToYmd(slotDate)
     const slotChanged = slotLockKey(slotDate, slotTime) !== slotLockKey(existing.date, existing.time)
     const nextStatus = status ?? existing.status
     const nextActive = ACTIVE_SLOT_STATUSES.includes(nextStatus)
 
+    if ((date !== undefined || time !== undefined) && nextActive) {
+      if (slotYmd < clinicTodayYmd() || isClinicSlotInPast(slotYmd, slotTime)) {
+        return res.status(400).json({ error: 'Appointments cannot be rescheduled into the past.' })
+      }
+    }
+
+    if (Object.keys(data).length === 0) {
+      return res.json(existing)
+    }
+
+    let acquiredNewLock = false
     if (slotChanged && nextActive) {
       const locked = await acquireSlotLock(slotDate, slotTime, id)
       if (!locked || await hasSlotConflict(slotDate, slotTime, id)) {
@@ -420,17 +408,19 @@ router.put('/:id', authenticate, requireRole(ROLES.DENTIST, ROLES.ASSISTANT, ROL
           error: 'This time slot is already taken.',
         })
       }
+      acquiredNewLock = true
     }
 
-    if (Object.keys(data).length === 0) {
-      return res.json(existing)
+    try {
+      const updated = await db.appointment.update({ where: { id }, data })
+      if (slotChanged || !nextActive) {
+        await releaseSlotLock(existing.date, existing.time, id)
+      }
+      return res.json(updated)
+    } catch (err) {
+      if (acquiredNewLock) await releaseSlotLock(slotDate, slotTime, id)
+      throw err
     }
-
-    const updated = await db.appointment.update({ where: { id }, data })
-    if (slotChanged || !nextActive) {
-      await releaseSlotLock(existing.date, existing.time, id)
-    }
-    return res.json(updated)
   }
 
   // Staff branch (DENTIST / ASSISTANT)
@@ -459,6 +449,11 @@ router.put('/:id', authenticate, requireRole(ROLES.DENTIST, ROLES.ASSISTANT, ROL
   const wasActive = ACTIVE_SLOT_STATUSES.includes(existing.status)
   const nextActive = ACTIVE_SLOT_STATUSES.includes(nextStatus)
 
+  if (Object.keys(data).length === 0) {
+    return res.json(existing)
+  }
+
+  let acquiredNewLock = false
   if ((slotChanged || (!wasActive && nextActive)) && nextActive) {
     const locked = await acquireSlotLock(slotDate, slotTime, id)
     if (!locked || await hasSlotConflict(slotDate, slotTime, id)) {
@@ -467,16 +462,19 @@ router.put('/:id', authenticate, requireRole(ROLES.DENTIST, ROLES.ASSISTANT, ROL
         error: 'This time slot is already taken.',
       })
     }
+    acquiredNewLock = true
   }
 
-  if (Object.keys(data).length === 0) {
-    return res.json(existing)
+  let updated
+  try {
+    updated = await db.appointment.update({
+      where: { id },
+      data,
+    })
+  } catch (err) {
+    if (acquiredNewLock) await releaseSlotLock(slotDate, slotTime, id)
+    throw err
   }
-
-  const updated = await db.appointment.update({
-    where: { id },
-    data,
-  })
   if (wasActive && (slotChanged || !nextActive)) {
     await releaseSlotLock(existing.date, existing.time, id)
   }

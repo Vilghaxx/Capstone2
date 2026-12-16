@@ -1,5 +1,5 @@
-import { z } from 'zod'
-import constants from './constants.js'
+const { z } = require('zod')
+const constants = require('./constants.js')
 
 const { isToothNumber, TOOTH_STATUSES, APPOINTMENT_STATUSES, PDA_CODES, TOOTH_SURFACE_CODES } = constants
 
@@ -8,10 +8,16 @@ const appointmentStatusEnum = z.enum(Object.values(APPOINTMENT_STATUSES))
 const pdaCodeEnum = z.enum(PDA_CODES)
 const toothSurfaceEnum = z.enum(TOOTH_SURFACE_CODES)
 
+function isValidClinicTime(t) {
+  if (!/^\d{2}:\d{2}$/.test(t)) return false
+  const [hour, minute] = t.split(':').map(Number)
+  return hour >= 9 && hour < 17 && minute >= 0 && minute <= 59
+}
+
 const patientFormSchema = z.object({
   name: z.string().min(2, 'Name must be at least 2 characters'),
   phone: z.string().regex(/^(09|\+63)\d{9}$/, 'Enter a valid PH mobile number (e.g. 09171234567 or +639171234567)'),
-  email: z.string().email('Invalid email address'),
+  email: z.string().trim().email('Invalid email address'),
   dateOfBirth: z.string().min(1, 'Date of birth is required'),
   address: z.string().optional().default(''),
   notes: z.string().max(1000, 'Notes must be under 1000 characters').optional().default(''),
@@ -25,7 +31,7 @@ const appointmentFormSchema = z.object({
   patientId: z.string().min(1, 'Patient is required'),
   date: z.string().min(1, 'Date is required'),
   time: z.string().min(1, 'Time is required').refine(
-    (t) => /^\d{2}:\d{2}$/.test(t) && Number(t.split(':')[0]) >= 9 && Number(t.split(':')[0]) < 17,
+    isValidClinicTime,
     'Appointments must be scheduled between 09:00 and 16:59'
   ),
   type: z.string().min(1, 'Type is required'),
@@ -46,7 +52,7 @@ const appointmentUpdateSchema = z.object({
   status: appointmentStatusEnum.optional(),
   notes: z.string().max(1000, 'Notes must be under 1000 characters').optional(),
   time: z.string().min(1).optional().refine(
-    (t) => !t || (/^\d{2}:\d{2}$/.test(t) && Number(t.split(':')[0]) >= 9 && Number(t.split(':')[0]) < 17),
+    (t) => !t || isValidClinicTime(t),
     'Appointments must be scheduled between 09:00 and 16:59'
   ),
   type: z.string().min(1).optional(),
@@ -64,7 +70,12 @@ const toothUpdateSchema = z.object({
   surfaces: z.array(toothSurfaceEnum).max(5).optional(),
   notes: z.string().max(1000, 'Notes must be under 1000 characters').nullable().optional(),
   treatmentPlan: z.string().max(2000, 'Treatment plan must be under 2000 characters').nullable().optional(),
-  xrayData: z.string().max(4_000_000, 'X-ray image too large').nullable().optional(),
+  xrayData: z
+    .string()
+    .max(4_000_000, 'X-ray image too large')
+    .refine((s) => s.startsWith('data:image/'), 'Invalid image data')
+    .nullable()
+    .optional(),
   xrayFilename: z.string().max(255).nullable().optional(),
   removeXray: z.boolean().optional(),
 })
@@ -186,8 +197,13 @@ const medicalHistorySchema = z.object({
 })
 
 const informedConsentSchema = z.object({
-  acknowledgedClauses: z.array(z.string().max(50)).min(10, 'Please acknowledge all 10 informed consent clauses'),
-  signedBy: z.string().min(2, 'Please type your full name as signature').max(150),
+  acknowledgedClauses: z
+    .array(z.string().trim().min(1).max(50))
+    .refine(
+      (clauses) => new Set(clauses).size >= 10,
+      'Please acknowledge all 10 informed consent clauses'
+    ),
+  signedBy: z.string().trim().min(2, 'Please type your full name as signature').max(150),
   relationship: z.string().max(60).optional().default('Patient'),
 })
 
@@ -216,20 +232,40 @@ const patientIntakeDetailsSchema = z.object({
   medicalHistory: medicalHistorySchema.optional(),
 })
 
+// Optional-without-defaults variant so PUT /api/auth/profile preserves omitted intake fields.
+const patientIntakePatchSchema = z.object({
+  nickname: z.string().max(80).optional(),
+  sex: z.enum(['', 'Male', 'Female', 'Other']).optional(),
+  religion: z.string().max(80).optional(),
+  nationality: z.string().max(80).optional(),
+  occupation: z.string().max(120).optional(),
+  homePhone: z.string().max(40).optional(),
+  officeAddress: z.string().max(250).optional(),
+  officePhone: z.string().max(40).optional(),
+  spouseName: z.string().max(150).optional(),
+  spouseOccupation: z.string().max(120).optional(),
+  emergencyContactName: z.string().max(150).optional(),
+  emergencyContactPhone: z.string().max(40).optional(),
+  guardianName: z.string().max(150).optional(),
+  guardianOccupation: z.string().max(120).optional(),
+  referredBy: z.string().max(150).optional(),
+  medicalHistory: medicalHistorySchema.optional(),
+})
+
 const profileUpdateSchema = z.object({
   name: z.string().min(2, 'Name must be at least 2 characters'),
   phone: z.string().regex(/^(09|\+63)\d{9}$/, 'Enter a valid PH mobile number (e.g. 09171234567 or +639171234567)'),
-  email: z.string().email('Invalid email address'),
+  email: z.string().trim().email('Invalid email address'),
   dateOfBirth: z.string().min(1, 'Date of birth is required'),
   address: z.string().optional().default(''),
   allergies: z.string().max(100, 'Allergies must be under 100 characters').optional().default(''),
   specialCondition: z.string().max(100, 'Special condition must be under 100 characters').optional().default(''),
-}).merge(patientIntakeDetailsSchema)
+}).merge(patientIntakePatchSchema)
 
 const patientAppointmentUpdateSchema = z.object({
   date: z.string().min(1).optional(),
   time: z.string().min(1).optional().refine(
-    (t) => !t || (/^\d{2}:\d{2}$/.test(t) && Number(t.split(':')[0]) >= 9 && Number(t.split(':')[0]) < 17),
+    (t) => !t || isValidClinicTime(t),
     'Appointments must be scheduled between 09:00 and 16:59'
   ),
   type: z.string().min(1).optional(),
@@ -253,6 +289,7 @@ const validators = {
   patientNotesSchema,
   patientVitalsSchema,
   patientIntakeDetailsSchema,
+  patientIntakePatchSchema,
   intraoralExamSchema,
   medicalHistorySchema,
   informedConsentSchema,
@@ -271,4 +308,5 @@ const validators = {
   handleValidationError,
 }
 
-export default validators
+validators.default = validators
+module.exports = validators

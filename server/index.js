@@ -19,6 +19,7 @@ const billingRoutes = require('./routes/billing')
 const treatmentRoutes = require('./routes/treatments')
 const teethRoutes = require('./routes/teeth')
 const { authenticate, canAccessPatient } = require('./middleware')
+const { startKeepAlive } = require('./keep-alive')
 
 const app = express()
 const PORT = process.env.PORT || 3001
@@ -91,12 +92,22 @@ app.get('*', (req, res) => {
 })
 
 app.use((err, _req, res, _next) => {
+  if (err?.message === 'Not allowed by CORS') {
+    return res.status(403).json({ error: 'Not allowed by CORS' })
+  }
+  const status = err?.status || err?.statusCode
+  if (typeof status === 'number' && status >= 400 && status < 500) {
+    return res.status(status).json({ error: err.message || 'Bad request' })
+  }
   console.error('[SERVER ERROR]', err)
-  res.status(500).json({ error: 'Internal server error' })
+  return res.status(500).json({ error: 'Internal server error' })
 })
 
+let stopKeepAlive = () => {}
 const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`[server] Dental System running on http://0.0.0.0:${PORT}`)
+  stopKeepAlive = startKeepAlive()
 })
+server.on('close', () => stopKeepAlive())
 server.timeout = 60_000
 server.keepAliveTimeout = 60_000

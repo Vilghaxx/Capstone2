@@ -17,13 +17,6 @@ export function useBillingSummary() {
         queryFn: () => apiClient.get("/api/billing/summary"),
     });
 }
-export function usePatientBilling(patientId) {
-    return useQuery({
-        queryKey: queryKeys.patientBilling(patientId !== null && patientId !== void 0 ? patientId : ""),
-        queryFn: () => apiClient.get(`/api/billing/${patientId}`),
-        enabled: !!patientId,
-    });
-}
 export function useRecordPayment() {
     const queryClient = useQueryClient();
     return useMutation({
@@ -32,6 +25,8 @@ export function useRecordPayment() {
             queryClient.invalidateQueries({ queryKey: ["billing"] });
             queryClient.invalidateQueries({ queryKey: ["billingSummary"] });
             queryClient.invalidateQueries({ queryKey: ["patientBilling"] });
+            queryClient.invalidateQueries({ queryKey: ["treatments"] });
+            queryClient.invalidateQueries({ queryKey: ["toothTreatments"] });
         },
     });
 }

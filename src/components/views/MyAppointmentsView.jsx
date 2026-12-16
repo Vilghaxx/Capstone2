@@ -5,7 +5,7 @@ import { CalendarCheck2, CalendarClock, CalendarPlus, CalendarX2, Clock, Loader2
 import { useAppointments, useDeleteAppointment, useDeleteAppointments, useUpdateAppointment, } from "@/hooks";
 import { useNav } from "@/lib/nav";
 import { toastError } from "@/lib/api";
-import { formatAppointmentDateToYearMonthDay } from "@/lib/date-utils";
+import { formatAppointmentDateToYearMonthDay, formatDateToLocalYearMonthDay } from "@/lib/date-utils";
 import { APPOINTMENT_TYPE_META, APPOINTMENT_TIME_SLOTS } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -20,18 +20,13 @@ import { LoadingSpinner } from "@/components/common/LoadingSpinner";
 import { EmptyState } from "@/components/common/EmptyState";
 import { AppointmentStatusBadge } from "@/components/common/StatusBadge";
 import { cn } from "@/lib/utils";
-/** Start of today as a Date (local time, midnight). */
-function startOfToday() {
-    const d = new Date();
-    d.setHours(0, 0, 0, 0);
-    return d;
-}
-/** Format a date string with weekday for patient-friendly display. */
+/** Format a stored appointment date (UTC midnight) with weekday, timezone-safe. */
 function formatWithWeekday(value) {
-    const d = new Date(value);
-    if (isNaN(d.getTime()))
+    const ymd = formatAppointmentDateToYearMonthDay(value);
+    if (!ymd)
         return "—";
-    return d.toLocaleDateString("en-PH", {
+    const [year, month, day] = ymd.split("-").map(Number);
+    return new Date(year, month - 1, day).toLocaleDateString("en-PH", {
         weekday: "long",
         month: "short",
         day: "numeric",
@@ -39,15 +34,13 @@ function formatWithWeekday(value) {
     });
 }
 /**
- * An appointment is "upcoming" if it is pending/scheduled AND its date is
- * today or later. Everything else (completed/cancelled/no-show, or any
- * appointment whose date has already passed) falls into history.
+ * An appointment is "upcoming" if it is pending/scheduled AND its calendar day
+ * is today or later. Everything else falls into history.
  */
 function isUpcoming(a) {
-    const today = startOfToday();
-    const apptDate = new Date(a.date);
-    apptDate.setHours(0, 0, 0, 0);
-    if (apptDate < today)
+    const todayYmd = formatDateToLocalYearMonthDay(new Date());
+    const apptYmd = formatAppointmentDateToYearMonthDay(a.date);
+    if (!apptYmd || apptYmd < todayYmd)
         return false;
     return a.status === "pending" || a.status === "scheduled";
 }
@@ -97,9 +90,10 @@ function AppointmentCard({ appointment }) {
     const [editTime, setEditTime] = useState(appointment.time);
     const [editType, setEditType] = useState(appointment.type);
     const [editNotes, setEditNotes] = useState((_a = appointment.notes) !== null && _a !== void 0 ? _a : "");
-    // Cancel dialog state
+    // Cancel & delete dialog state
     const [cancelOpen, setCancelOpen] = useState(false);
     const [cancelling, setCancelling] = useState(false);
+    const [deleteOpen, setDeleteOpen] = useState(false);
     function resetEditForm() {
         var _a;
         setEditDate(toDateInputValue(appointment.date));
@@ -112,7 +106,8 @@ function AppointmentCard({ appointment }) {
         if (open)
             resetEditForm();
     }
-    async function handleCancel() {
+    async function handleCancel(e) {
+        e.preventDefault();
         setCancelling(true);
         try {
             await updateAppt.mutateAsync({
@@ -293,7 +288,7 @@ function AppointmentCard({ appointment }) {
                 </AlertDialogContent>
               </AlertDialog>)}
 
-              {canDelete && (<AlertDialog>
+              {canDelete && (<AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
                 <AlertDialogTrigger asChild>
                   <Button type="button" variant="outline" size="sm" className="gap-1.5 text-muted-foreground hover:text-foreground">
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true"/>
@@ -308,11 +303,13 @@ function AppointmentCard({ appointment }) {
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
-                    <AlertDialogCancel>Keep It</AlertDialogCancel>
-                    <AlertDialogAction onClick={async () => {
+                    <AlertDialogCancel disabled={deleteAppt.isPending}>Keep It</AlertDialogCancel>
+                    <AlertDialogAction onClick={async (e) => {
+                        e.preventDefault();
                         try {
                             await deleteAppt.mutateAsync(appointment.id);
                             toast.success("Appointment removed from history.");
+                            setDeleteOpen(false);
                         }
                         catch (err) {
                             toastError(err, "Failed to delete appointment.");
@@ -333,6 +330,7 @@ export default function MyAppointmentsView() {
     const navigate = useNav((s) => s.navigate);
     const { data: appointments, isLoading, isError } = useAppointments();
     const deleteAll = useDeleteAppointments();
+    const [deleteAllOpen, setDeleteAllOpen] = useState(false);
     const { upcoming, history } = useMemo(() => {
         const all = appointments !== null && appointments !== void 0 ? appointments : [];
         const up = [];
@@ -385,7 +383,7 @@ export default function MyAppointmentsView() {
                 <CalendarX2 className="h-4 w-4" aria-hidden="true"/>
                 History
               </h2>
-              {history.length > 0 && (<AlertDialog>
+              {history.length > 0 && (<AlertDialog open={deleteAllOpen} onOpenChange={setDeleteAllOpen}>
                   <AlertDialogTrigger asChild>
                     <Button type="button" variant="outline" size="sm" className="gap-1.5 text-muted-foreground">
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true"/>
@@ -401,11 +399,13 @@ export default function MyAppointmentsView() {
                       </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
-                      <AlertDialogCancel>Keep Them</AlertDialogCancel>
-                      <AlertDialogAction onClick={async () => {
+                      <AlertDialogCancel disabled={deleteAll.isPending}>Keep Them</AlertDialogCancel>
+                      <AlertDialogAction onClick={async (e) => {
+                        e.preventDefault();
                         try {
                             await deleteAll.mutateAsync();
                             toast.success("Appointment history cleared.");
+                            setDeleteAllOpen(false);
                         }
                         catch (err) {
                             toastError(err, "Failed to clear appointment history.");

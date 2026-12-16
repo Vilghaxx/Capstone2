@@ -5,6 +5,7 @@ const { db } = require('./db')
 // Short-lived cache (15s) so role/account revocations take effect promptly
 // without hitting RTDB on every single request.
 const USER_CACHE_TTL_MS = 15_000
+const USER_CACHE_MAX_SIZE = 500
 const userCache = new Map()
 
 function clearUserCache(userId) {
@@ -12,13 +13,29 @@ function clearUserCache(userId) {
   else userCache.clear()
 }
 
+function pruneUserCache(nowMs) {
+  for (const [key, entry] of userCache.entries()) {
+    if (entry.expiresAt <= nowMs) userCache.delete(key)
+  }
+  while (userCache.size >= USER_CACHE_MAX_SIZE) {
+    const oldestKey = userCache.keys().next().value
+    if (oldestKey === undefined) break
+    userCache.delete(oldestKey)
+  }
+}
+
 async function resolveCurrentUser(payload) {
+  const nowMs = Date.now()
   const cached = userCache.get(payload.sub)
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.user
+  if (cached) {
+    if (cached.expiresAt > nowMs) return cached.user
+    userCache.delete(payload.sub)
   }
   const user = await db.user.findUnique({ where: { id: payload.sub } })
-  userCache.set(payload.sub, { user, expiresAt: Date.now() + USER_CACHE_TTL_MS })
+  if (user) {
+    if (userCache.size >= USER_CACHE_MAX_SIZE) pruneUserCache(nowMs)
+    userCache.set(payload.sub, { user, expiresAt: nowMs + USER_CACHE_TTL_MS })
+  }
   return user
 }
 

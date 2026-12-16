@@ -35,16 +35,3 @@ export function useCreateTreatment() {
         },
     });
 }
-export function useUpdateTreatment() {
-    const queryClient = useQueryClient();
-    return useMutation({
-        mutationFn: ({ id, data }) => apiClient.put(`/api/treatments/${id}`, data),
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ["treatments"] });
-            queryClient.invalidateQueries({ queryKey: ["toothTreatments"] });
-            queryClient.invalidateQueries({ queryKey: ["billing"] });
-            queryClient.invalidateQueries({ queryKey: ["billingSummary"] });
-            queryClient.invalidateQueries({ queryKey: ["patientBilling"] });
-        },
-    });
-}
